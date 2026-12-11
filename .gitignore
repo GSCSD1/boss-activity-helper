@@ -1,0 +1,30 @@
+# Dependencies
+node_modules/
+tests/node_modules/
+
+# Build & Extension Packaging
+dist/
+build/
+coverage/
+*.zip
+*.crx
+*.pem
+
+# Test Artifacts
+tests/playwright-report/
+tests/test-results/
+
+# Environment & Secrets
+.env
+.env.*
+
+# Logs
+*.log
+npm-debug.log*
+
+# OS & Editor Files
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/

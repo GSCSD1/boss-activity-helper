@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <header class="hd">
+    <div class="brand">
+      <img class="brand-logo" src="../assets/icon-48.png" alt="" />
+      <div>
+        <div class="title">Boss 活跃度求职助手</div>
+        <div class="subtitle">HR 活跃度筛选 · 外包拦截 · AI 匹配投递</div>
+      </div>
+    </div>
+    <div class="hd-right">
+      <div class="profile-pill">
+        <span class="lbl">方案</span>
+        <select id="profileSel" aria-label="配置方案"></select>
+      </div>
+      <div class="today" id="todayBadge">今日投递 0/50</div>
+    </div>
+  </header>
+
+  <main class="grid">
+    <!-- 左卡片：目标与模式 -->
+    <section class="card">
+      <div class="card-hd">
+        <span class="card-ico" id="icoSearch"></span>
+        <span>求职目标与活跃度</span>
+      </div>
+
+      <div class="field">
+        <label for="keyword">目标岗位关键词</label>
+        <input id="keyword" placeholder="如：前端开发 / Java / 产品经理" />
+      </div>
+
+      <div class="row2">
+        <div class="field">
+          <label for="city">工作城市</label>
+          <select id="city"></select>
+        </div>
+        <div class="field">
+          <label for="maxActiveRank">HR 活跃度要求</label>
+          <select id="maxActiveRank"></select>
+        </div>
+      </div>
+
+      <div class="row2">
+        <div class="field">
+          <label for="workMode">执行模式</label>
+          <select id="workMode">
+            <option value="filter">仅筛选职位</option>
+            <option value="apply">筛选并自动投递</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="matchMode">关键词匹配方式</label>
+          <select id="matchMode">
+            <option value="fuzzy">模糊包含</option>
+            <option value="exact">精确匹配</option>
+            <option value="regex">正则表达式</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="switch-grid">
+        <label class="sw-item"><input type="checkbox" id="excludeHunter" /><span>排除猎头代招</span></label>
+        <label class="sw-item"><input type="checkbox" id="useOutsourceList" /><span>内置外包库</span></label>
+        <label class="sw-item"><input type="checkbox" id="excludeContacted" /><span>排除已沟通</span></label>
+        <label class="sw-item"><input type="checkbox" id="hideUnmatched" /><span>隐藏不符卡片</span></label>
+      </div>
+    </section>
+
+    <!-- 右卡片：快速条件与节奏 -->
+    <section class="card">
+      <div class="card-hd">
+        <span class="card-ico" id="icoFilter"></span>
+        <span>核心条件与运行节奏</span>
+      </div>
+
+      <div class="row2">
+        <div class="field">
+          <label for="minSalaryK">薪资上限 ≥ (K)</label>
+          <input id="minSalaryK" type="number" min="0" placeholder="0 表示不限" />
+        </div>
+        <div class="field">
+          <label for="maxJobs">本轮最多检查职位数</label>
+          <input id="maxJobs" type="number" min="1" />
+        </div>
+      </div>
+
+      <div class="field">
+        <label for="includeWords">职位名包含（逗号分隔）</label>
+        <input id="includeWords" placeholder="如：前端,React,TypeScript" />
+      </div>
+
+      <div class="field">
+        <label for="excludeWords">职位名排除（逗号分隔）</label>
+        <input id="excludeWords" placeholder="如：实习,销售,兼职" />
+      </div>
+
+      <div class="field">
+        <label for="jdExcludeWords">JD 正文排除（逗号分隔）</label>
+        <input id="jdExcludeWords" placeholder="如：驻场,外派,大小周" />
+      </div>
+
+      <div class="field">
+        <label>详情请求间隔 (ms)</label>
+        <div class="row2">
+          <input id="delayMin" type="number" min="300" title="最小间隔ms" />
+          <input id="delayMax" type="number" min="300" title="最大间隔ms" />
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="ft">
+    <div class="ft-info">
+      <div id="msg"></div>
+      <div class="tip">更多筛选（学历/规模/AI 打分/招呼语与日志）可在 BOSS 搜索页上方横向工作台中配置</div>
+    </div>
+    <div class="ft-actions">
+      <button id="current" type="button">在当前 BOSS 页启动</button>
+      <button id="go" type="button" class="primary">搜索并启动筛选</button>
+    </div>
+  </footer>
+
+  <script src="../src/common.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

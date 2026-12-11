@@ -1,0 +1,168 @@
+const {
+  DEFAULT_PROFILE_SETTINGS, ACTIVE_LEVELS, CITIES,
+  normalizeStore, todayKey, icon
+} = window.ZD;
+const $ = (id) => document.getElementById(id);
+
+if ($('icoSearch')) $('icoSearch').innerHTML = icon('search', 14);
+if ($('icoFilter')) $('icoFilter').innerHTML = icon('sliders', 14);
+const bLogo = document.querySelector('.brand-logo');
+if (bLogo) bLogo.addEventListener('error', () => { bLogo.style.display = 'none'; });
+
+const SEARCH_BASE = 'https://www.zhipin.com/web/geek/jobs';
+let profiles = [];
+let activeProfileId = '';
+
+function esc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => (
+    { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+function fillOptions() {
+  $('city').innerHTML = CITIES.map(([n, c]) => `<option value="${c}">${n}</option>`).join('');
+  $('maxActiveRank').innerHTML = ACTIVE_LEVELS
+    .map((l) => `<option value="${l.rank}">${l.label}${l.rank ? ' 及以上' : '（仅在线）'}</option>`).join('');
+}
+
+function activeProfile() {
+  return profiles.find((p) => p.id === activeProfileId) || profiles[0];
+}
+
+function renderProfileSelect() {
+  $('profileSel').innerHTML = profiles
+    .map((p) => `<option value="${esc(p.id)}"${p.id === activeProfileId ? ' selected' : ''}>${esc(p.name)}</option>`)
+    .join('');
+}
+
+function applyForm(s) {
+  $('keyword').value = s.keyword || '';
+  if ([...$('city').options].some((o) => o.value === s.city)) $('city').value = s.city;
+  $('maxActiveRank').value = String(s.maxActiveRank);
+  $('workMode').value = s.workMode === 'apply' ? 'apply' : 'filter';
+  $('matchMode').value = ['fuzzy', 'exact', 'regex'].includes(s.matchMode) ? s.matchMode : 'fuzzy';
+  $('excludeHunter').checked = !!s.excludeHunter;
+  $('useOutsourceList').checked = !!s.useOutsourceList;
+  $('excludeContacted').checked = !!s.excludeContacted;
+  $('hideUnmatched').checked = !!s.hideUnmatched;
+  $('minSalaryK').value = s.minSalaryK || '';
+  $('includeWords').value = s.includeWords || '';
+  $('excludeWords').value = s.excludeWords || '';
+  $('jdExcludeWords').value = s.jdExcludeWords || '';
+  $('maxJobs').value = s.maxJobs;
+  $('delayMin').value = s.delayMin;
+  $('delayMax').value = s.delayMax;
+  $('go').textContent = s.workMode === 'apply' ? '搜索并自动筛选投递' : '搜索并启动筛选';
+}
+
+function readIntoActive() {
+  const prof = activeProfile();
+  const base = { ...DEFAULT_PROFILE_SETTINGS, ...(prof ? prof.settings : {}) };
+  const num = (id, def, min) => {
+    const v = Number($(id).value);
+    if (!Number.isFinite(v) || $(id).value === '') return def;
+    return min != null ? Math.max(min, v) : v;
+  };
+  const dmin = num('delayMin', DEFAULT_PROFILE_SETTINGS.delayMin, 300);
+  const dmax = Math.max(dmin, num('delayMax', DEFAULT_PROFILE_SETTINGS.delayMax, 300));
+  const next = {
+    ...base,
+    keyword: $('keyword').value.trim(),
+    city: $('city').value,
+    maxActiveRank: Number($('maxActiveRank').value),
+    workMode: $('workMode').value,
+    matchMode: $('matchMode').value,
+    excludeHunter: $('excludeHunter').checked,
+    useOutsourceList: $('useOutsourceList').checked,
+    excludeContacted: $('excludeContacted').checked,
+    hideUnmatched: $('hideUnmatched').checked,
+    minSalaryK: num('minSalaryK', 0, 0),
+    includeWords: $('includeWords').value,
+    excludeWords: $('excludeWords').value,
+    jdExcludeWords: $('jdExcludeWords').value,
+    maxJobs: num('maxJobs', DEFAULT_PROFILE_SETTINGS.maxJobs, 1),
+    delayMin: dmin,
+    delayMax: dmax
+  };
+  if (prof) prof.settings = next;
+  $('go').textContent = next.workMode === 'apply' ? '搜索并自动筛选投递' : '搜索并启动筛选';
+  return next;
+}
+
+async function save() {
+  const s = readIntoActive();
+  await chrome.storage.local.set({
+    zdtd_profiles: profiles,
+    zdtd_active_profile: activeProfileId,
+    zdtd_settings: s
+  });
+  return s;
+}
+
+async function load() {
+  const r = await chrome.storage.local.get([
+    'zdtd_profiles', 'zdtd_active_profile', 'zdtd_settings', 'zdtd_daily_apply'
+  ]);
+  const norm = normalizeStore(r);
+  profiles = norm.profiles;
+  activeProfileId = norm.activeProfileId;
+  renderProfileSelect();
+  const s = activeProfile().settings;
+  applyForm(s);
+  const td = todayKey();
+  const cnt = r.zdtd_daily_apply && r.zdtd_daily_apply.date === td ? r.zdtd_daily_apply.count : 0;
+  $('todayBadge').textContent = `今日投递 ${cnt}/${s.dailyApplyLimit}`;
+}
+
+async function activeTab() {
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  return tab;
+}
+
+$('profileSel').addEventListener('change', async () => {
+  activeProfileId = $('profileSel').value;
+  const s = activeProfile().settings;
+  applyForm(s);
+  await chrome.storage.local.set({
+    zdtd_profiles: profiles,
+    zdtd_active_profile: activeProfileId,
+    zdtd_settings: s
+  });
+});
+
+$('go').onclick = async () => {
+  const s = await save();
+  if (!s.keyword) { $('msg').textContent = '请输入目标岗位'; return; }
+  await chrome.storage.local.set({ zdtd_autorun: Date.now() });
+  const url = `${SEARCH_BASE}?query=${encodeURIComponent(s.keyword)}&city=${s.city}`;
+  const tab = await activeTab();
+  if (tab && /^https:\/\/www\.zhipin\.com\//.test(tab.url || '')) {
+    await chrome.tabs.update(tab.id, { url });
+  } else {
+    await chrome.tabs.create({ url });
+  }
+  window.close();
+};
+
+$('current').onclick = async () => {
+  await save();
+  const tab = await activeTab();
+  if (!tab || !/^https:\/\/www\.zhipin\.com\/web\/geek\/job/.test(tab.url || '')) {
+    $('msg').textContent = '请先打开 BOSS 直聘的职位搜索页';
+    return;
+  }
+  try {
+    await chrome.tabs.sendMessage(tab.id, { type: 'zdtd-start' });
+    window.close();
+  } catch (e) {
+    $('msg').textContent = '页面脚本未就绪，请刷新 BOSS 页面后重试';
+  }
+};
+
+$('keyword').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('go').click(); });
+document.addEventListener('change', (e) => {
+  if (e.target.id === 'profileSel') return;
+  save();
+});
+
+fillOptions();
+load();

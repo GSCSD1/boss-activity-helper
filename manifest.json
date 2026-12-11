@@ -1,0 +1,54 @@
+{
+  "manifest_version": 3,
+  "name": "BOSS直聘 活跃度求职助手",
+  "version": "0.2.1",
+  "description": "Boss 现代横向工作台版：HR 活跃度筛选 + JD 正文/外包/去重/正则过滤 + 多配置方案 + AI 匹配与个性化招呼语 + 自动投递。",
+  "icons": {
+    "16": "assets/icon-16.png",
+    "48": "assets/icon-48.png",
+    "128": "assets/icon-128.png"
+  },
+  "permissions": ["storage", "tabs"],
+  "host_permissions": [
+    "https://www.zhipin.com/*",
+    "https://*/*",
+    "http://127.0.0.1/*",
+    "http://localhost/*"
+  ],
+  "background": {
+    "service_worker": "background/sw.js"
+  },
+  "action": {
+    "default_title": "BOSS 活跃度求职助手",
+    "default_popup": "popup/popup.html",
+    "default_icon": {
+      "16": "assets/icon-16.png",
+      "48": "assets/icon-48.png"
+    }
+  },
+  "web_accessible_resources": [
+    {
+      "resources": ["assets/*"],
+      "matches": ["https://www.zhipin.com/*"]
+    }
+  ],
+  "content_scripts": [
+    {
+      "matches": ["https://www.zhipin.com/*"],
+      "js": ["src/hook.js"],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": ["https://www.zhipin.com/web/geek/job*"],
+      "js": ["src/common.js", "src/filters.js", "src/ui.js", "src/content.js"],
+      "css": ["src/content.css"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": ["https://www.zhipin.com/web/geek/chat*"],
+      "js": ["src/chat_helper.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}
