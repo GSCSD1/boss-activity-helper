@@ -949,21 +949,28 @@
       card.classList.toggle('zd-pass', job.status === 'pass');
       card.classList.toggle('zd-fail', job.status === 'fail');
       card.classList.toggle('zd-hidden', settings.hideUnmatched && job.status === 'fail');
-      let badge = card.querySelector(':scope > .zd-badge');
+      let badge = card.querySelector('.zd-badge');
       const passLabel = `${job.activeText}${job.aiScore != null ? ` · AI ${job.aiScore}分` : ''}${job.applied ? ' · 已投递' : ''}`;
       const text = job.status === 'checking' ? '检测中…'
         : job.status === 'pass' ? passLabel
           : job.status === 'fail' ? `已筛除 · ${job.reason}`
             : (cache[id] && cache[id].text ? cache[id].text : (job.online ? '在线' : ''));
       if (!text) { if (badge) badge.remove(); return; }
+      const tagList = card.querySelector('.tag-list, .job-tag-list');
       if (!badge) {
         badge = document.createElement('span');
         badge.className = 'zd-badge';
-        if (getComputedStyle(card).position === 'static') card.style.position = 'relative';
-        card.appendChild(badge);
+      }
+      if (tagList) {
+        badge.classList.add('zd-badge-inline');
+        if (badge.parentNode !== tagList) tagList.appendChild(badge);
+      } else {
+        badge.classList.remove('zd-badge-inline');
+        if (badge.parentNode !== card) card.appendChild(badge);
       }
       if (badge.textContent !== text) badge.textContent = text;
       if (badge.dataset.state !== job.status) badge.dataset.state = job.status;
+      badge.dataset.applied = job.applied ? '1' : '0';
       const tier = job.activeRank != null && job.activeRank <= 2 ? 't0' : (job.activeRank === 3 ? 't3' : 't4');
       if (badge.dataset.tier !== tier) badge.dataset.tier = tier;
     });

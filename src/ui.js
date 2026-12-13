@@ -65,11 +65,11 @@
     const extVersion = (extAlive() && chrome.runtime.getManifest && chrome.runtime.getManifest().version) || '0.2.1';
     let latestUpdateVer = '';
 
-    // 收起后的底部横向悬浮控制栏（非侧边栏）
-    const pill = document.createElement('button');
+    // 底部居中横向悬浮控制栏（收起状态或向下浏览页面时自动出现，绝不做侧边栏）
+    const pill = document.createElement('div');
     pill.id = 'zdtd-pill';
-    pill.type = 'button';
-    pill.title = '展开 Boss 活跃度工作台';
+    pill.setAttribute('role', 'group');
+    pill.title = '点击回到工作台';
     pill.innerHTML = `
       <span class="zd-pill-brand">
         <img class="zd-pill-img" src="${esc(logoSrc)}" alt="" />
@@ -78,9 +78,12 @@
       <span class="zd-pill-sep"></span>
       <span class="zd-pill-meta">
         <span class="zd-live-dot"></span>
-        <span>已筛选 <strong class="zd-pill-cnt">0</strong></span>
+        <span>通过 <strong class="zd-pill-cnt">0</strong></span>
+        <span class="zd-pill-dot">·</span>
+        <span>今日 <strong class="zd-pill-applied">0/50</strong></span>
       </span>
-      <span class="zd-pill-expand">${icon('maximize', 13)}<span>展开工作台</span></span>
+      <button type="button" class="zd-pill-run">${icon('play', 12)}<span>开始筛选</span></button>
+      <span class="zd-pill-expand">${icon('maximize', 13)}<span class="zd-pill-exp-txt">展开工作台</span></span>
     `;
     const pillImg = pill.querySelector('.zd-pill-img');
     if (pillImg) pillImg.addEventListener('error', () => { pillImg.style.display = 'none'; });
@@ -589,14 +592,35 @@
     const $ = (s) => panel.querySelector(s);
     const $$ = (s) => [...panel.querySelectorAll(s)];
 
-    // -------------------------------------------------------- 折叠 / 结果卡片展开切换
+    // -------------------------------------------------------- 折叠 / 滚动悬浮停靠 / 结果卡片展开切换
+    let isCollapsed = false;
+    function syncPillVisibility() {
+      const scrolledOut = !isCollapsed && panel.isConnected && panel.getBoundingClientRect().bottom < 72;
+      const show = isCollapsed || scrolledOut;
+      pill.classList.toggle('zd-show', show);
+      const expTxt = pill.querySelector('.zd-pill-exp-txt');
+      if (expTxt) expTxt.textContent = isCollapsed ? '展开工作台' : '回到工作台';
+    }
     function setCollapsed(v, persist) {
-      panel.classList.toggle('zd-collapsed', !!v);
-      pill.classList.toggle('zd-show', !!v);
-      if (persist) storageSet({ zdtd_ui_collapsed: !!v });
+      isCollapsed = !!v;
+      panel.classList.toggle('zd-collapsed', isCollapsed);
+      syncPillVisibility();
+      if (persist) storageSet({ zdtd_ui_collapsed: isCollapsed });
     }
     $('.zd-min').onclick = () => setCollapsed(true, true);
-    pill.onclick = () => setCollapsed(false, true);
+    pill.querySelector('.zd-pill-run').onclick = (e) => {
+      e.stopPropagation();
+      callbacks.onStartStop && callbacks.onStartStop();
+    };
+    pill.onclick = () => {
+      if (isCollapsed) {
+        setCollapsed(false, true);
+      } else {
+        panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    };
+    window.addEventListener('scroll', syncPillVisibility, { passive: true });
+    window.addEventListener('resize', syncPillVisibility, { passive: true });
 
     let resultsExpanded = false;
     function setResultsExpanded(exp) {
@@ -936,6 +960,8 @@
       if ($('.zd-ai-today-cnt')) $('.zd-ai-today-cnt').textContent = String(appliedToday);
       if ($('.zd-applied-total')) $('.zd-applied-total').textContent = String(appliedTotal ?? 0);
       pill.querySelector('.zd-pill-cnt').textContent = String(pass);
+      const pa = pill.querySelector('.zd-pill-applied');
+      if (pa) pa.textContent = `${appliedToday}/${dailyLimit}`;
       const pct = maxJobs > 0 ? Math.min(100, Math.round((checked / maxJobs) * 100)) : 0;
       $('.zd-progress-fill').style.width = pct + '%';
     }
@@ -954,13 +980,22 @@
 
     function renderRunButton(running, workMode) {
       const b = $('.zd-start');
+      const pb = pill.querySelector('.zd-pill-run');
       if (running) {
         b.innerHTML = `${icon('stop', 13)}<span>停止</span>`;
         b.classList.add('zd-danger');
+        if (pb) {
+          pb.innerHTML = `${icon('stop', 12)}<span>停止</span>`;
+          pb.classList.add('is-running');
+        }
       } else {
         const lbl = workMode === 'apply' ? '开始筛选并投递' : '开始筛选';
         b.innerHTML = `${icon('play', 13)}<span>${lbl}</span>`;
         b.classList.remove('zd-danger');
+        if (pb) {
+          pb.innerHTML = `${icon('play', 12)}<span>${workMode === 'apply' ? '筛选投递' : '开始筛选'}</span>`;
+          pb.classList.remove('is-running');
+        }
       }
       pill.classList.toggle('zd-running', !!running);
     }

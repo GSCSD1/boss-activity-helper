@@ -396,6 +396,18 @@ try {
   await page.click('#zdtd-pill');
   check(await page.locator('#zdtd-panel').isVisible(), '点击底部栏重新展开工作台');
 
+  // 向下滚动超过工作台时，底部悬浮控制栏自动出现
+  await page.evaluate(() => {
+    document.body.style.minHeight = '3000px';
+    window.scrollTo(0, 900);
+    window.dispatchEvent(new Event('scroll'));
+  });
+  await page.waitForFunction(() => document.getElementById('zdtd-pill')?.classList.contains('zd-show'), null, { timeout: 5000 });
+  check(/回到工作台/.test(await page.textContent('#zdtd-pill') || ''), '向下滚动离开工作台时自动浮现底部控制栏（含回到工作台与快捷启停）');
+  await page.click('#zdtd-pill .zd-pill-expand');
+  await page.waitForTimeout(350);
+  await page.evaluate(() => { window.scrollTo(0, 0); document.body.style.minHeight = ''; });
+
   // [8] 空状态插画素材校验 & 风控验证暂停
   console.log('\n[8] 空状态素材与风控验证自动暂停');
   securityMode = true;
