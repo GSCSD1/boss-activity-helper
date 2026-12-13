@@ -249,6 +249,7 @@
     external: '<path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/>',
     play: '<polygon points="6 3 20 12 6 21 6 3"/>',
     stop: '<rect x="6" y="6" width="12" height="12" rx="1.5"/>',
+    reset: '<polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/>',
     filter: '<polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/>',
     cpu: '<rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><line x1="9" y1="1" x2="9" y2="4"/><line x1="15" y1="1" x2="15" y2="4"/><line x1="9" y1="20" x2="9" y2="23"/><line x1="15" y1="20" x2="15" y2="23"/><line x1="20" y1="9" x2="23" y2="9"/><line x1="20" y1="14" x2="23" y2="14"/><line x1="1" y1="9" x2="4" y2="9"/><line x1="1" y1="14" x2="4" y2="14"/>'
   };
@@ -258,6 +259,38 @@
     return `<svg class="zd-svg" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`;
   }
 
+  let _invalidatedCb = null;
+  function onExtInvalidated(cb) { _invalidatedCb = cb; }
+
+  function extAlive() {
+    try { return !!(typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.id); }
+    catch (e) { return false; }
+  }
+
+  function handleExtErr(e) {
+    if (e && /invalidated|context/i.test(String(e.message || e)) && _invalidatedCb) {
+      try { _invalidatedCb(); } catch (_) { /* ignore */ }
+    }
+  }
+
+  async function storageGet(keys) {
+    if (!extAlive()) { handleExtErr({ message: 'invalidated' }); return {}; }
+    try { return await chrome.storage.local.get(keys); }
+    catch (e) { handleExtErr(e); return {}; }
+  }
+
+  async function storageSet(obj) {
+    if (!extAlive()) { handleExtErr({ message: 'invalidated' }); return false; }
+    try { await chrome.storage.local.set(obj); return true; }
+    catch (e) { handleExtErr(e); return false; }
+  }
+
+  async function storageRemove(keys) {
+    if (!extAlive()) { handleExtErr({ message: 'invalidated' }); return false; }
+    try { await chrome.storage.local.remove(keys); return true; }
+    catch (e) { handleExtErr(e); return false; }
+  }
+
   global.ZD = {
     ACTIVE_LEVELS, UNKNOWN_RANK, parseActiveRank, rankLabel,
     CITIES, DEGREES, SCALES, EXPERIENCES, OUTSOURCE_COMPANIES,
@@ -265,6 +298,6 @@
     DEFAULT_SETTINGS: DEFAULT_PROFILE_SETTINGS, DEFAULT_PROFILE_SETTINGS,
     createProfile, normalizeStore, todayKey,
     splitWords, parseSalary, renderTemplate, parseAiMatchResponse, cleanGreetingText,
-    icon
+    icon, extAlive, onExtInvalidated, storageGet, storageSet, storageRemove
   };
 })(typeof window !== 'undefined' ? window : self);

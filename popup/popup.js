@@ -158,6 +158,12 @@ $('current').onclick = async () => {
   }
 };
 
+$('resetDaily').onclick = async () => {
+  await chrome.storage.local.set({ zdtd_daily_apply: { date: todayKey(), count: 0 } });
+  const s = activeProfile().settings;
+  $('todayBadge').textContent = `今日投递 0/${s.dailyApplyLimit}`;
+};
+
 $('keyword').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('go').click(); });
 document.addEventListener('change', (e) => {
   if (e.target.id === 'profileSel') return;

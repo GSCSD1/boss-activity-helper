@@ -118,3 +118,16 @@ test('evaluateDetail 覆盖活跃度、JD外包扫描、JD包含/排除词', () 
   assert.strictEqual(F.evaluateDetail({ ...ok, jd: '使用 Vue3 开发，接受大小周' }, s).category, 'JD排除词');
   assert.strictEqual(F.evaluateDetail({ ...ok, jd: '纯 Angular 维护岗位' }, s).category, 'JD不含关键词');
 });
+
+test('storage helpers 在扩展上下文失效时不抛异常并触发回调', async () => {
+  let warned = 0;
+  ZD.onExtInvalidated(() => { warned++; });
+  assert.strictEqual(ZD.extAlive(), false);
+  const g = await ZD.storageGet('k');
+  const s = await ZD.storageSet({ k: 1 });
+  const r = await ZD.storageRemove('k');
+  assert.deepStrictEqual({ ...g }, {});
+  assert.strictEqual(s, false);
+  assert.strictEqual(r, false);
+  assert.ok(warned >= 1);
+});

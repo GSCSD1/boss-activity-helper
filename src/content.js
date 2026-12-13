@@ -6,7 +6,8 @@
   const {
     DEFAULT_PROFILE_SETTINGS, UNKNOWN_RANK,
     parseActiveRank, createProfile, normalizeStore, todayKey,
-    renderTemplate, parseAiMatchResponse, cleanGreetingText
+    renderTemplate, parseAiMatchResponse, cleanGreetingText,
+    extAlive, onExtInvalidated, storageGet, storageSet, storageRemove
   } = window.ZD;
   const { evaluateBasic, evaluateDetail, needsJdText } = window.ZDFilters;
   const { createPanelUI } = window.ZDUI;
@@ -96,8 +97,17 @@
   }
 
   // ---------------------------------------------------------------- 存储
+  let contextLost = false;
+  onExtInvalidated(() => {
+    if (contextLost) return;
+    contextLost = true;
+    stopFlag = true;
+    clearTimeout(cacheTimer);
+    if (ui) ui.setStatus('插件刚刚更新或重载，请按 F5 刷新当前 BOSS 页面后再使用。', true);
+  });
+
   async function loadStore() {
-    const r = await chrome.storage.local.get([
+    const r = await storageGet([
       'zdtd_profiles', 'zdtd_active_profile', 'zdtd_settings',
       CACHE_KEY, APPLIED_KEY, DAILY_KEY, 'zdtd_ui_collapsed'
     ]);
@@ -123,7 +133,7 @@
   function saveStore() {
     const active = profiles.find((p) => p.id === activeProfileId);
     if (active) active.settings = { ...settings };
-    return chrome.storage.local.set({
+    return storageSet({
       zdtd_profiles: profiles,
       zdtd_active_profile: activeProfileId,
       zdtd_settings: settings // 保持向后兼容
@@ -132,12 +142,13 @@
 
   let cacheTimer = null;
   function saveCacheSoon() {
+    if (!extAlive()) return;
     clearTimeout(cacheTimer);
-    cacheTimer = setTimeout(() => chrome.storage.local.set({ [CACHE_KEY]: cache }), 800);
+    cacheTimer = setTimeout(() => { storageSet({ [CACHE_KEY]: cache }); }, 800);
   }
 
   function saveAppliedState() {
-    return chrome.storage.local.set({
+    return storageSet({
       [APPLIED_KEY]: appliedMap,
       [DAILY_KEY]: dailyApply
     });
@@ -214,6 +225,12 @@
       }
       saveCacheSoon();
       scheduleDecorate();
+    } else if (e.data.type === 'fetch-res' && e.data.reqId) {
+      const cb = pendingFetch.get(e.data.reqId);
+      if (cb) {
+        pendingFetch.delete(e.data.reqId);
+        cb(e.data);
+      }
     }
   });
   window.postMessage({ source: 'zdtd-content', type: 'replay' }, window.location.origin);
@@ -261,27 +278,57 @@
     });
   }
 
-  // ---------------------------------------------------------------- BOSS 接口请求（详情 + 投递）
+  // ---------------------------------------------------------------- MAIN world 请求桥接 & BOSS 接口请求
+  let fetchReqSeq = 0;
+  const pendingFetch = new Map();
+
+  function mainWorldFetch(url, { method = 'GET', body = null, contentType = '' } = {}) {
+    return new Promise((resolve) => {
+      const reqId = 'r_' + (++fetchReqSeq);
+      const timer = setTimeout(() => {
+        if (pendingFetch.has(reqId)) {
+          pendingFetch.delete(reqId);
+          resolve(null); // 超时回退到 content script 直接 fetch
+        }
+      }, 15000);
+      pendingFetch.set(reqId, (res) => {
+        clearTimeout(timer);
+        resolve(res);
+      });
+      window.postMessage({ source: 'zdtd-content', type: 'fetch', reqId, url, method, body, contentType }, window.location.origin);
+    });
+  }
+
   function isSecurityResp(json) {
     if (!json) return false;
     return json.code === 35 || json.code === 36 || json.code === 37 || /异常|验证|安全|频繁/.test(json.message || '');
   }
 
-  async function bossRequest(url, method = 'GET') {
-    const res = await fetch(url, {
-      method,
-      credentials: 'include',
-      headers: { 'X-Requested-With': 'XMLHttpRequest', Accept: 'application/json, text/plain, */*' }
-    });
+  async function rawFetch(url, { method = 'GET', body = null, contentType = '' } = {}) {
+    const bridged = await mainWorldFetch(url, { method, body, contentType });
+    if (bridged && !bridged.error) {
+      return { status: bridged.status, url: bridged.url || url, text: bridged.text || '' };
+    }
+    const headers = { 'X-Requested-With': 'XMLHttpRequest', Accept: 'application/json, text/plain, */*' };
+    if (contentType) headers['Content-Type'] = contentType;
+    const init = { method, credentials: 'include', headers };
+    if (method === 'POST' && body != null) init.body = String(body);
+    const res = await fetch(url, init);
+    return { status: res.status, url: res.url, text: await res.text() };
+  }
+
+  async function bossRequest(url, method = 'GET', body = null, contentType = '') {
+    const res = await rawFetch(url, { method, body, contentType });
     if (res.status === 403 || res.status === 429 || /security-check|verify/.test(res.url)) {
-      throw new SecurityError('触发安全验证');
+      throw new SecurityError(`HTTP ${res.status} / 跳转验证页`);
     }
-    const text = await res.text();
-    if (/安全验证|访问行为异常|verify-slider|security-check/.test(text.slice(0, 4000))) {
-      throw new SecurityError('触发安全验证');
+    if (/安全验证|访问行为异常|verify-slider|security-check/.test(res.text.slice(0, 4000))) {
+      throw new SecurityError('返回安全验证页面');
     }
-    const json = JSON.parse(text);
-    if (isSecurityResp(json)) throw new SecurityError(json.message || '触发安全验证');
+    const json = JSON.parse(res.text);
+    if (isSecurityResp(json)) {
+      throw new SecurityError(`code=${json.code} ${json.message || '触发安全验证'}`);
+    }
     return json;
   }
 
@@ -321,13 +368,13 @@
 
   async function viaDetailHtml(job) {
     const qs = job.securityId ? `?lid=${encodeURIComponent(job.lid || '')}&securityId=${encodeURIComponent(job.securityId)}` : '';
-    const res = await fetch(`/job_detail/${job.id}.html${qs}`, { credentials: 'include' });
+    const res = await rawFetch(`/job_detail/${job.id}.html${qs}`);
     if (res.status === 403 || res.status === 429 || /security-check|verify/.test(res.url)) {
-      throw new SecurityError('触发安全验证');
+      throw new SecurityError(`HTTP ${res.status} / 跳转验证页`);
     }
-    const html = await res.text();
+    const html = res.text;
     const doc = new DOMParser().parseFromString(html, 'text/html');
-    if (/安全验证|访问行为异常/.test(doc.title || '')) throw new SecurityError('触发安全验证');
+    if (/安全验证|访问行为异常/.test(doc.title || '')) throw new SecurityError('详情页触发安全验证');
     let activeText = '';
     if (doc.querySelector('.boss-online-tag, .boss-online-icon')) {
       activeText = '在线';
@@ -356,9 +403,15 @@
     if (job.online && !requireJd) {
       return { text: '在线', jd: (c && c.jd) || job.jd || '', contacted: !!job.contacted, cached: true };
     }
+    // 选「仅在线」且不需 JD 时，列表接口已提供 bossOnline=false，无需再发详情请求（零风控直筛）
+    if (settings.maxActiveRank === 0 && !requireJd && !settings.keepUnknown && job.src === 'api' && !job.online) {
+      return { text: '非在线', jd: (c && c.jd) || job.jd || '', contacted: !!job.contacted, cached: true };
+    }
 
     let got = null;
-    for (const fn of [viaDetailApi, viaCardApi, viaDetailHtml]) {
+    // 优先使用轻量的 card.json（与网页端点击卡片同源），减少触发 detail.json 高风控限流；默认不再自动抓 HTML 页面
+    const channels = settings.allowHtmlFallback ? [viaCardApi, viaDetailApi, viaDetailHtml] : [viaCardApi, viaDetailApi];
+    for (const fn of channels) {
       try {
         const res = await fn(job);
         if (res && (res.activeText || (requireJd && res.jd))) {
@@ -380,13 +433,25 @@
   // ---------------------------------------------------------------- AI 后台桥接
   function callBackground(type, payload) {
     return new Promise((resolve) => {
-      chrome.runtime.sendMessage({ type, payload }, (res) => {
-        if (chrome.runtime.lastError) {
-          resolve({ ok: false, error: chrome.runtime.lastError.message });
-        } else {
-          resolve(res || { ok: false, error: '后台无响应' });
-        }
-      });
+      if (!extAlive()) {
+        resolve({ ok: false, error: '插件已更新，请按 F5 刷新当前页面' });
+        return;
+      }
+      try {
+        chrome.runtime.sendMessage({ type, payload }, (res) => {
+          try {
+            if (chrome.runtime.lastError) {
+              resolve({ ok: false, error: chrome.runtime.lastError.message });
+            } else {
+              resolve(res || { ok: false, error: '后台无响应' });
+            }
+          } catch (e) {
+            resolve({ ok: false, error: '插件已更新，请按 F5 刷新当前页面' });
+          }
+        });
+      } catch (e) {
+        resolve({ ok: false, error: '插件已更新，请按 F5 刷新当前页面' });
+      }
     });
   }
 
@@ -471,6 +536,82 @@
   }
 
   // ---------------------------------------------------------------- 自动投递（打招呼）
+  function isHardQuotaLimit(msg) {
+    const s = String(msg || '');
+    return /已达.*上限|达到.*上限|今日已达|明日再试|明天再试|明天再来|明日再来|休息一下|已用完|还剩\s*0\s*次/.test(s) ||
+      (/上限|沟通次数/.test(s) && !/还剩\s*[1-9]\d*\s*次|剩余\s*[1-9]\d*\s*次/.test(s));
+  }
+
+  function isSoftQuotaReminder(msg) {
+    const s = String(msg || '');
+    return /还剩\s*[1-9]\d*\s*次|剩余\s*[1-9]\d*\s*次/.test(s) && !isHardQuotaLimit(s);
+  }
+
+  function scanBossQuotaModal() {
+    const ownPanel = document.getElementById('zdtd-panel');
+    const ownPill = document.getElementById('zdtd-pill');
+    const seen = new Set();
+    const candidates = [
+      ...document.querySelectorAll('.dialog-wrap, .dialog-container, .boss-popup__wrapper, .boss-dialog, .dialog-layer, .el-dialog__wrapper, [role="dialog"]')
+    ];
+    for (const el of document.body ? document.body.children : []) {
+      if (candidates.includes(el)) continue;
+      if (getComputedStyle(el).position === 'fixed') candidates.push(el);
+    }
+
+    for (const dlg of candidates) {
+      if (!dlg || seen.has(dlg)) continue;
+      seen.add(dlg);
+      if (dlg.closest('#zdtd-panel, #zdtd-pill')) continue;
+      if ((ownPanel && dlg.contains(ownPanel)) || (ownPill && dlg.contains(ownPill))) continue;
+      const st = getComputedStyle(dlg);
+      if (st.display === 'none' || st.visibility === 'hidden' || st.opacity === '0') continue;
+      const rect = dlg.getBoundingClientRect();
+      if (rect.width < 120 || rect.height < 60) continue;
+
+      const txt = (dlg.innerText || dlg.textContent || '').replace(/\s+/g, ' ').trim();
+      if (!txt || /安全中心|行为异常|滑块|验证码|登录|扫码/.test(txt)) continue;
+
+      const isQuotaModal =
+        /您今天已与\s*\d+\s*位BOSS沟通/.test(txt) ||
+        (/温馨提示|沟通上限/.test(txt) && (/还剩\s*\d+\s*次沟通/.test(txt) || isHardQuotaLimit(txt)));
+      if (!isQuotaModal) continue;
+
+      const kind = isHardQuotaLimit(txt) ? 'hard' : (isSoftQuotaReminder(txt) ? 'soft' : 'none');
+      if (kind === 'none') continue;
+
+      const btns = [...dlg.querySelectorAll('button, a, .btn, [role="button"], span')];
+      let closeBtn = btns.find((b) => {
+        const label = (b.textContent || '').replace(/\s+/g, '');
+        if (!/^(好|好的|知道了|我知道了|确定|关闭|继续沟通|继续)$/.test(label)) return false;
+        const bst = getComputedStyle(b);
+        if (bst.display === 'none' || bst.visibility === 'hidden') return false;
+        const br = b.getBoundingClientRect();
+        return br.width > 0 && br.height > 0;
+      });
+      if (!closeBtn && kind === 'hard') {
+        closeBtn = [...dlg.querySelectorAll('.icon-close, .close, [aria-label="Close"], [aria-label="关闭"]')].find((b) => {
+          const bst = getComputedStyle(b);
+          if (bst.display === 'none' || bst.visibility === 'hidden') return false;
+          const br = b.getBoundingClientRect();
+          return br.width > 0 && br.height > 0;
+        });
+      }
+      let clicked = false;
+      if (closeBtn) {
+        closeBtn.click();
+        clicked = true;
+      }
+      if (kind === 'hard') {
+        addLog('warn', '上限', '检测到 BOSS 沟通上限弹窗（「您已达到沟通上限」），已停止投递' + (clicked ? '并关闭弹窗' : ''));
+      } else if (clicked) {
+        addLog('ai', '提示处理', '检测到 BOSS 余量提醒弹窗（「温馨提示」），已自动点击确认继续');
+      }
+      return { kind, clicked, text: txt };
+    }
+    return { kind: 'none', clicked: false, text: '' };
+  }
+
   function ensureTodayCounter() {
     const td = todayKey();
     if (dailyApply.date !== td) dailyApply = { date: td, count: 0 };
@@ -491,20 +632,40 @@
       return { ok: false };
     }
 
-    const url = `/wapi/zpgeek/friend/add.json?securityId=${encodeURIComponent(job.securityId)}&jobId=${encodeURIComponent(job.id)}&lid=${encodeURIComponent(job.lid || '')}`;
-    let json;
-    try {
-      json = await bossRequest(url, 'POST');
-    } catch (e) {
-      if (e instanceof SecurityError) throw e;
-      // 某些版本 friend/add.json 接收 GET
-      json = await bossRequest(url, 'GET');
+    if (scanBossQuotaModal().kind === 'hard') {
+      return { ok: false, limitReached: true, msg: 'BOSS 页面提示今日沟通已达上限' };
     }
+    const url = `/wapi/zpgeek/friend/add.json?securityId=${encodeURIComponent(job.securityId)}&jobId=${encodeURIComponent(job.id)}&lid=${encodeURIComponent(job.lid || '')}`;
+    const sendAdd = () => bossRequest(url, 'POST', 'sessionId=', 'application/x-www-form-urlencoded; charset=UTF-8');
+    let json = await sendAdd();
+    await sleep(300);
+    let modalRes = scanBossQuotaModal();
+
     if (json.code !== 0) {
       const msg = json.message || `错误码 ${json.code}`;
-      if (/上限|已达|明天再试|沟通次数/.test(msg)) {
+      if (modalRes.kind !== 'hard' && isSoftQuotaReminder(msg)) {
+        addLog('warn', '余量提醒', `${job.name} 触发 BOSS 阶段提醒（${msg}），确认弹窗后重试`);
+        await sleep(350);
+        modalRes = scanBossQuotaModal();
+        if (modalRes.kind === 'hard') {
+          return { ok: false, limitReached: true, msg };
+        }
+        await sleep(550);
+        json = await sendAdd();
+        await sleep(250);
+        modalRes = scanBossQuotaModal();
+      }
+    }
+
+    if (json.code !== 0) {
+      const msg = json.message || `错误码 ${json.code}`;
+      if (isHardQuotaLimit(msg) || modalRes.kind === 'hard') {
         addLog('warn', '上限', `BOSS 返回沟通上限：${msg}`);
         return { ok: false, limitReached: true, msg };
+      }
+      if (isSoftQuotaReminder(msg)) {
+        addLog('warn', '余量提醒', `${job.name} 遇到余量提醒仍未放行（${msg}），跳过当前岗位并继续后续投递`);
+        return { ok: false, softReminder: true, msg };
       }
       addLog('warn', '投递', `${job.name} 打招呼失败：${msg}`);
       return { ok: false, msg };
@@ -534,6 +695,9 @@
           }
         });
       }
+    }
+    if (modalRes.kind === 'hard') {
+      return { ok: true, limitReached: true, msg: '已达 BOSS 今日沟通上限（150位）' };
     }
     return { ok: true };
   }
@@ -599,6 +763,8 @@
       const ar = await applyToJob(job, true);
       if (ar.limitReached) {
         stopFlag = true;
+        if (runCtx) runCtx.stopReason = ar.msg ? `已达沟通上限（${ar.msg}），已自动停止投递` : '今日投递已达上限，已自动停止投递';
+        if (ar.ok && !ar.skipped) applied = true;
       } else if (ar.ok && !ar.skipped) {
         applied = true;
       }
@@ -607,6 +773,7 @@
   }
 
   async function loadMore() {
+    scanBossQuotaModal();
     const before = jobs.size;
     const next = document.querySelector('.options-pages a .ui-icon-arrow-right');
     const nextA = next && next.closest('a');
@@ -643,6 +810,19 @@
     ui.setStatus(settings.workMode === 'apply' ? '开始筛选并自动投递…' : '筛选中…');
     addLog('pass', '开始', `启动${settings.workMode === 'apply' ? '筛选+自动投递' : '筛选'}（活跃度≤${settings.maxActiveRank}，最多查 ${settings.maxJobs} 个）`);
 
+    let netBurst = 0;
+    async function maybeCooldown() {
+      const limit = Number(settings.batchSize) || 0;
+      const sec = Number(settings.batchCooldownSec) || 0;
+      if (limit <= 0 || sec <= 0 || netBurst < limit) return;
+      netBurst = 0;
+      addLog('ai', '冷却', `已连续请求 ${limit} 次，暂停 ${sec} 秒降低风控风险`);
+      for (let left = sec; left > 0 && !stopFlag; left--) {
+        ui.setStatus(`防风控分段冷却中（${left}s 后继续）…`);
+        await sleep(1000);
+      }
+    }
+
     try {
       syncUrlSearchIfChanged();
       scanDom();
@@ -668,6 +848,10 @@
           decorateAll();
           refreshAllViews();
           if (stopFlag) break;
+          if (res.requested) netBurst++;
+          if (res.applied) netBurst++;
+          await maybeCooldown();
+          if (stopFlag) break;
           if (res.applied) {
             await sleep(rand(settings.applyDelayMin, settings.applyDelayMax));
           } else if (res.requested) {
@@ -677,15 +861,20 @@
         if (checkedCount >= settings.maxJobs) break;
       }
       const passN = countBy('pass');
-      const finalMsg = stopFlag
-        ? `已停止（已查 ${checkedCount} 个，符合 ${passN} 个）`
-        : `完成：检查 ${checkedCount} 个，符合 ${passN} 个`;
-      ui.setStatus(finalMsg);
-      addLog('pass', '完成', finalMsg);
+      if (stopFlag && runCtx.stopReason) {
+        ui.setStatus(runCtx.stopReason, true);
+        addLog('warn', '停止', runCtx.stopReason);
+      } else {
+        const finalMsg = stopFlag
+          ? `已停止（已查 ${checkedCount} 个，符合 ${passN} 个）`
+          : `完成：检查 ${checkedCount} 个，符合 ${passN} 个`;
+        ui.setStatus(finalMsg);
+        addLog('pass', '完成', finalMsg);
+      }
     } catch (e) {
       if (e instanceof SecurityError) {
         jobs.forEach((j) => { if (j.status === 'checking') j.status = 'pending'; });
-        const msg = 'BOSS 触发了访问验证，已自动暂停。请手动完成验证后再继续，建议调大请求间隔。';
+        const msg = `BOSS 触发访问验证（${e.message}，本轮已查 ${checkedCount} 个）。这通常受短时查详情总量或会话风控限制，建议：切为「仅在线」零详情直筛、每轮查 15~25 个并等待几分钟后重试。`;
         ui.setStatus(msg, true);
         addLog('warn', '风控', msg);
       } else {
@@ -716,6 +905,7 @@
       fail: countBy('fail'),
       appliedToday: dailyApply.count,
       dailyLimit: settings.dailyApplyLimit,
+      appliedTotal: Object.keys(appliedMap).length,
       checked: checkedCount,
       maxJobs: settings.maxJobs
     });
@@ -866,7 +1056,7 @@
         settings = ui.readSettings(settings);
         await saveStore();
         if (!settings.keyword) { ui.setStatus('请先输入岗位名称', true); return; }
-        await chrome.storage.local.set({ zdtd_autorun: Date.now() });
+        await storageSet({ zdtd_autorun: Date.now() });
         location.href = buildSearchUrl(settings.keyword, settings.city);
       },
       onStartStop() {
@@ -934,19 +1124,28 @@
       },
       async onClearCache() {
         cache = {};
-        await chrome.storage.local.remove(CACHE_KEY);
+        await storageRemove(CACHE_KEY);
         jobs.forEach((j) => { j.status = 'pending'; j.activeText = ''; j.activeRank = null; j.jd = ''; });
         decorateAll();
         refreshAllViews();
         ui.setStatus('已清空活跃度与 JD 缓存');
+      },
+      async onResetDaily() {
+        dailyApply = { date: todayKey(), count: 0 };
+        await saveAppliedState();
+        refreshAllViews();
+        ui.setStatus('已清零今日投递计数（保留已投岗位去重记录）');
+        addLog('pass', '计数', '已手动清零今日投递计数');
       },
       async onClearApplied() {
         appliedMap = {};
         dailyApply = { date: todayKey(), count: 0 };
         await saveAppliedState();
         jobs.forEach((j) => { j.applied = false; });
+        decorateAll();
         refreshAllViews();
-        ui.setStatus('已清空本地投递记录');
+        ui.setStatus('已清空本地投递记录与今日计数');
+        addLog('pass', '计数', '已手动清空本地投递记录与今日计数');
       }
     });
 
@@ -957,32 +1156,50 @@
     refreshAllViews();
   }
 
-  // popup 发来的指令
-  chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
-    if (msg && msg.type === 'zdtd-start') {
-      (async () => {
-        if (running) {
-          stopFlag = true;
-          for (let i = 0; i < 40 && running; i++) await sleep(100);
-        }
-        const st = await loadStore();
-        mountUI(false);
-        ui.setCollapsed(false, true);
-        if (!st.collapsed) ui.switchTab('dashboard');
-        run();
-      })();
-      sendResponse({ ok: true });
-    }
-  });
+  // popup 发来的指令与跨页同步
+  if (extAlive()) {
+    chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+      if (msg && msg.type === 'zdtd-start') {
+        (async () => {
+          if (running) {
+            stopFlag = true;
+            for (let i = 0; i < 40 && running; i++) await sleep(100);
+          }
+          const st = await loadStore();
+          mountUI(false);
+          ui.setCollapsed(false, true);
+          if (!st.collapsed) ui.switchTab('dashboard');
+          run();
+        })();
+        sendResponse({ ok: true });
+      }
+    });
+
+    chrome.storage.onChanged.addListener((changes, area) => {
+      if (area !== 'local') return;
+      let changed = false;
+      if (changes[DAILY_KEY]) {
+        const v = changes[DAILY_KEY].newValue;
+        dailyApply = (v && v.date === todayKey()) ? v : { date: todayKey(), count: 0 };
+        changed = true;
+      }
+      if (changes[APPLIED_KEY]) {
+        appliedMap = changes[APPLIED_KEY].newValue || {};
+        jobs.forEach((j) => { j.applied = !!appliedMap[j.id]; });
+        changed = true;
+      }
+      if (changed) { decorateAll(); refreshAllViews(); }
+    });
+  }
 
   // ---------------------------------------------------------------- 启动
   (async function init() {
     const { collapsed } = await loadStore();
     mountUI(collapsed);
     scheduleDecorate();
-    const r = await chrome.storage.local.get('zdtd_autorun');
+    const r = await storageGet('zdtd_autorun');
     if (r.zdtd_autorun && Date.now() - r.zdtd_autorun < 60000) {
-      await chrome.storage.local.remove('zdtd_autorun');
+      await storageRemove('zdtd_autorun');
       ui.setCollapsed(false, false);
       ui.setStatus('等待页面加载职位…');
       for (let i = 0; i < 20 && jobs.size === 0; i++) { await sleep(500); scanDom(); }

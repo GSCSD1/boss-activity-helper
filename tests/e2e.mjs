@@ -50,8 +50,8 @@ const JOBS = [
   { id: 'j2', name: '前端开发工程师2', salary: '18-26K', company: '星海数据', scale: '100-499人', exp: '3-5年', degree: '本科', online: false, active: '刚刚活跃', via: 0, jd: 'Vue3 与 React 项目研发，团队氛围好。' },
   // j3: 今日活跃, 正常, 同公司「极客云科技」-> 开启同公司去重时被去重，否则通过
   { id: 'j3', name: '资深前端开发', salary: '22-35K', company: '极客云科技', scale: '100-499人', exp: '3-5年', degree: '本科', online: false, active: '今日活跃', via: 1, jd: 'TypeScript + Vue3 架构设计，弹性工作。' },
-  // j4: 3日内活跃, 正常 -> 通过 (HTML 兜底)
-  { id: 'j4', name: '前端架构师', salary: '25-40K', company: '蓝鲸智能', scale: '500-999人', exp: '5-10年', degree: '本科', online: false, active: '3日内活跃', via: 2, jd: '主导大型 React 与 TypeScript 架构升级。' },
+  // j4: 3日内活跃, 正常 -> 通过 (card.json)
+  { id: 'j4', name: '前端架构师', salary: '25-40K', company: '蓝鲸智能', scale: '500-999人', exp: '5-10年', degree: '本科', online: false, active: '3日内活跃', via: 1, jd: '主导大型 React 与 TypeScript 架构升级。' },
   // j5: 本月活跃 -> 活跃度不符
   { id: 'j5', name: '前端开发工程师5', salary: '18-25K', company: '远航科技', scale: '100-499人', exp: '3-5年', degree: '本科', online: false, active: '本月活跃', via: 0, jd: 'Vue3 前端研发。' },
   // j6: 中软国际 -> 内置外包库命中
@@ -72,7 +72,7 @@ const SEC_JOBS = [
 ];
 const byId = new Map([...JOBS, ...SEC_JOBS].map((j) => [j.id, j]));
 
-const hits = { detail: [], card: [], html: [], apply: [] };
+const hits = { detail: [], card: [], html: [], apply: [], tokens: [], applyBodies: [] };
 let securityMode = false;
 
 const PAGE_HTML = (prefix) => `<!doctype html><html><head><meta charset="utf-8"><title>BOSS模拟</title>
@@ -80,7 +80,7 @@ const PAGE_HTML = (prefix) => `<!doctype html><html><head><meta charset="utf-8">
 </head><body><h2>模拟职位列表</h2><ul class="job-list-box" id="list"></ul>
 <script>
 const url = '/wapi/zpgeek/search/joblist.json?prefix=${prefix}&page=1';
-fetch(url).then(r => r.json()).then(d => {
+fetch(url, { headers: { zp_token: 'mock_zp_tok_123' } }).then(r => r.json()).then(d => {
   const ul = document.getElementById('list');
   d.zpData.jobList.forEach(j => {
     const li = document.createElement('li');
@@ -165,12 +165,15 @@ async function handleBoss(route) {
     const sec = url.searchParams.get('securityId') || '';
     const j = byId.get(sec.replace(/^sec_/, ''));
     hits.card.push(j && j.id);
+    hits.tokens.push(route.request().headers()['zp_token'] || '');
+    if (securityMode) return json(route, { code: 37, message: '您的访问行为异常' });
     if (!j || j.via !== 1) return json(route, { code: 1, message: 'fallback' });
     return json(route, { code: 0, zpData: { jobCard: { online: !!j.online, activeTimeDesc: j.active, postDescription: j.jd } } });
   }
   if (p === '/wapi/zpgeek/friend/add.json') {
     const id = url.searchParams.get('jobId');
     hits.apply.push(id);
+    hits.applyBodies.push({ method: route.request().method(), body: route.request().postData() || '', token: route.request().headers()['zp_token'] || '' });
     return json(route, { code: 0, message: 'Success', zpData: { showGreeting: true } });
   }
   const m = p.match(/^\/job_detail\/([^.]+)\.html$/);
@@ -252,6 +255,8 @@ try {
   check(await page.textContent('#zdtd-panel .zd-st-total') === '11', '统计卡：已采集 11');
   check(await page.textContent('#zdtd-panel .zd-st-pass') === '4', '统计卡：通过 4');
   check(await page.textContent('#zdtd-panel .zd-st-fail') === '7', '统计卡：筛除 7');
+  check(hits.card.length > 0 && hits.html.length === 0, `优先走 card.json（${hits.card.length}次），默认禁用 HTML 抓取（${hits.html.length}次）`);
+  check(hits.tokens.every((t) => t === 'mock_zp_tok_123'), 'MAIN world 代理请求成功透传页面 zp_token 头');
 
   // [4] 日志与筛除原因统计 Tab
   console.log('\n[4] 日志与筛除原因统计面板');
@@ -351,11 +356,21 @@ try {
   await page.click('#zdtd-panel .zd-start');
   await page.waitForFunction(() => /开始筛选并投递/.test(document.querySelector('#zdtd-panel .zd-start')?.textContent || ''), null, { timeout: 25000 });
   check(hits.apply.length === 1, `遵守每日上限(1)，实际投递 ${hits.apply.length} 次 (${hits.apply.join(',')})`);
+  check(hits.applyBodies[0]?.method === 'POST' && hits.applyBodies[0]?.body === 'sessionId=' && hits.applyBodies[0]?.token === 'mock_zp_tok_123',
+    'friend/add.json 使用规范 POST sessionId= 并携带页面 zp_token');
   check(await page.textContent('#zdtd-panel .zd-st-applied') === '1/1', '统计卡更新今日投递 1/1');
 
   const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#zdtd-panel .zd-export')]);
   const csv = fs.readFileSync(await dl.path(), 'utf8');
   check(csv.includes('"AI评分"') && csv.includes('"已投递"'), '导出 CSV 包含 AI 评分与投递状态');
+
+  await page.click('#zdtd-panel .zd-reset-daily');
+  check(await page.textContent('#zdtd-panel .zd-st-applied') === '0/1', '点击概览卡片「清零」后今日投递归零 (0/1)');
+  await page.click('#zdtd-panel .zd-tab[data-tab="ai"]');
+  check(await page.textContent('#zdtd-panel .zd-applied-total') === '1', '仅清零计数时保留历史去重数 (1)');
+  await page.click('#zdtd-panel .zd-clear-applied-2');
+  check(await page.textContent('#zdtd-panel .zd-applied-total') === '0', '点击「清空记录」后历史去重一并归零 (0)');
+  await page.click('#zdtd-panel .zd-tab[data-tab="dashboard"]');
 
   await page.click('#zdtd-panel .zd-min');
   const pillBox = await page.locator('#zdtd-pill').boundingBox();
@@ -374,10 +389,104 @@ try {
   check(emptyImgOk, '空状态插画素材加载成功');
   await sp.screenshot({ path: `${SCRATCH}/v3-empty.png` });
   await sp.click('#zdtd-panel .zd-mode-seg input[value="filter"]', { force: true });
-  await sp.waitForTimeout(1000);
+  // 验证「仅在线」+ 无 JD 过滤时触发 0 次详情请求（防风控直筛模式）
+  await sp.selectOption('#zdtd-panel .zd-active-quick', '0');
+  await sp.click('#zdtd-panel .zd-tab[data-tab="filters"]');
+  await sp.fill('#zdtd-panel .zd-jd-exc', '');
+  await sp.uncheck('#zdtd-panel .zd-jd-outsource', { force: true });
+  await sp.dispatchEvent('#zdtd-panel .zd-jd-exc', 'change');
+  await sp.click('#zdtd-panel .zd-tab[data-tab="ai"]');
+  await sp.uncheck('#zdtd-panel .zd-ai-match', { force: true });
+  await sp.uncheck('#zdtd-panel .zd-ai-greet', { force: true });
+  await sp.dispatchEvent('#zdtd-panel .zd-ai-greet', 'change');
+  await sp.click('#zdtd-panel .zd-tab[data-tab="dashboard"]');
+  const beforeOnlineOnly = hits.card.length + hits.detail.length;
+  await sp.waitForTimeout(600);
+  await sp.click('#zdtd-panel .zd-start');
+  await sp.waitForFunction(() => /完成/.test(document.querySelector('#zdtd-panel .zd-status')?.textContent || ''), null, { timeout: 15000 });
+  const afterOnlineOnly = hits.card.length + hits.detail.length;
+  check(afterOnlineOnly === beforeOnlineOnly, `「仅在线」零详情直筛成功（新增详情请求 ${afterOnlineOnly - beforeOnlineOnly}）`);
+
+  // 切换到 3 日内活跃以验证触发风控暂停
+  await sp.selectOption('#zdtd-panel .zd-active-quick', '3');
+  await sp.dispatchEvent('#zdtd-panel .zd-active-quick', 'change');
   await sp.click('#zdtd-panel .zd-start');
   await sp.waitForFunction(() => /访问验证/.test(document.querySelector('#zdtd-panel .zd-status')?.textContent || ''), null, { timeout: 15000 });
   check(true, '检测到 BOSS 安全验证后立即暂停并告警');
+  securityMode = false;
+
+  // [9] 120 次沟通软提醒弹窗自动关闭并继续 vs 真每日上限停止
+  console.log('\n[9] 120 次沟通软提醒自动处理与真上限区分');
+  const mp = await ctx.newPage();
+  let milestoneCalls = 0;
+  let hardLimitCalls = 0;
+  let quotaPhase = 'soft';
+  await mp.route('https://www.zhipin.com/wapi/zpgeek/friend/add.json*', async (route) => {
+    if (quotaPhase === 'soft') {
+      milestoneCalls++;
+      if (milestoneCalls === 1) {
+        await mp.evaluate(() => {
+          const wrap = document.createElement('div');
+          wrap.id = 'mock-boss-120-modal';
+          wrap.className = 'dialog-wrap';
+          wrap.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.45);display:flex;align-items:center;justify-content:center;z-index:999999;';
+          wrap.innerHTML = '<div class="dialog-container" style="background:#fff;padding:24px;border-radius:12px;">' +
+            '<h3>温馨提示</h3>' +
+            '<p>您今天已与120位BOSS沟通，还剩30次沟通机会哦</p>' +
+            '<button class="btn" type="button" onclick="this.closest(\'.dialog-wrap\').remove()">好</button>' +
+            '</div>';
+          document.body.appendChild(wrap);
+        });
+        return json(route, { code: 1, message: '您今天已与120位BOSS沟通，还剩30次沟通机会哦' });
+      }
+      return json(route, { code: 0, message: 'Success', zpData: { showGreeting: true } });
+    }
+    hardLimitCalls++;
+    await mp.evaluate(() => {
+      const wrap = document.createElement('div');
+      wrap.id = 'mock-boss-150-modal';
+      wrap.className = 'dialog-wrap';
+      wrap.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.45);display:flex;align-items:center;justify-content:center;z-index:999999;';
+      wrap.innerHTML = '<div class="dialog-container" style="background:#fff;padding:24px;border-radius:12px;">' +
+        '<h3>您已达到沟通上限</h3>' +
+        '<p>您今天已与150位BOSS沟通，休息一下，明天再来吧～</p>' +
+        '<button class="btn" type="button" onclick="this.closest(\'.dialog-wrap\').remove()">知道了</button>' +
+        '</div>';
+      document.body.appendChild(wrap);
+    });
+    return json(route, { code: 1, message: '您今天已与150位BOSS沟通，休息一下，明天再来吧～' });
+  });
+
+  await mp.goto('https://www.zhipin.com/web/geek/jobs?query=前端&city=101010100&prefix=main');
+  await mp.waitForSelector('#zdtd-panel');
+  await mp.click('#zdtd-panel .zd-tab[data-tab="ai"]');
+  await mp.fill('#zdtd-panel .zd-daily-limit', '150');
+  await mp.fill('#zdtd-panel .zd-amin', '200');
+  await mp.fill('#zdtd-panel .zd-amax', '200');
+  await mp.dispatchEvent('#zdtd-panel .zd-amax', 'change');
+  await mp.click('#zdtd-panel .zd-tab[data-tab="dashboard"]');
+  await mp.click('#zdtd-panel .zd-mode-seg input[value="apply"]', { force: true });
+  await mp.click('#zdtd-panel .zd-start');
+  await mp.waitForFunction(() => /开始筛选并投递/.test(document.querySelector('#zdtd-panel .zd-start')?.textContent || ''), null, { timeout: 25000 });
+
+  const modalLeft = await mp.locator('#mock-boss-120-modal').count();
+  const appliedAfterSoft = parseInt((await mp.textContent('#zdtd-panel .zd-st-applied') || '0').split('/')[0], 10);
+  check(modalLeft === 0, '120 次沟通「温馨提示」弹窗已被自动点击「好」关闭');
+  check(milestoneCalls >= 2 && appliedAfterSoft >= 1, `遇到 120 次软提醒后自动重试成功并继续投递 (请求 ${milestoneCalls} 次, 今日已投 ${appliedAfterSoft})`);
+
+  quotaPhase = 'hard';
+  await mp.click('#zdtd-panel .zd-tab[data-tab="ai"]');
+  await mp.click('#zdtd-panel .zd-clear-applied-2');
+  await mp.click('#zdtd-panel .zd-tab[data-tab="dashboard"]');
+  await mp.click('#zdtd-panel .zd-start');
+  await mp.waitForFunction(() => /开始筛选并投递/.test(document.querySelector('#zdtd-panel .zd-start')?.textContent || ''), null, { timeout: 25000 });
+  const hardModalLeft = await mp.locator('#mock-boss-150-modal').count();
+  const hardStatusText = await mp.textContent('#zdtd-panel .zd-status') || '';
+  await mp.click('#zdtd-panel .zd-tab[data-tab="logs"]');
+  const logText = await mp.textContent('#zdtd-panel .zd-logs') || '';
+  check(hardModalLeft === 0, '150 次「您已达到沟通上限」弹窗已被自动关闭避免遮挡');
+  check(/沟通上限/.test(hardStatusText), `状态栏明确提示已达沟通上限 (${hardStatusText})`);
+  check(hardLimitCalls === 1 && /BOSS 返回沟通上限/.test(logText), `150 次真每日上限（含「明天再来吧」）不误重试并立即停止 (请求 ${hardLimitCalls} 次)`);
 
   console.log('\n页面 JS 错误：', consoleErrors.length ? consoleErrors : '无');
   check(consoleErrors.length === 0, '无页面脚本异常');

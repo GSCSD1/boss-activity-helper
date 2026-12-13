@@ -3,7 +3,7 @@
   const {
     ACTIVE_LEVELS, CITIES, DEGREES, SCALES, EXPERIENCES, OUTSOURCE_COMPANIES,
     AI_PRESETS, DEFAULT_GREETING_PROMPT, DEFAULT_MATCH_PROMPT, DEFAULT_PROFILE_SETTINGS,
-    icon
+    icon, extAlive, storageSet
   } = global.ZD;
   const { validatePatterns } = global.ZDFilters;
 
@@ -12,7 +12,7 @@
 
   function assetUrl(rel) {
     try {
-      if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.getURL) {
+      if (extAlive() && chrome.runtime.getURL) {
         return chrome.runtime.getURL(rel);
       }
     } catch (e) { /* ignore */ }
@@ -181,7 +181,10 @@
               </div>
               <div class="zd-stat-card accent">
                 <div class="zd-stat-top"><span class="zd-stat-lbl">今日投递</span><span class="zd-stat-ico">${icon('send', 14)}</span></div>
-                <div class="zd-stat-num zd-st-applied">0/50</div>
+                <div class="zd-stat-val-row">
+                  <div class="zd-stat-num zd-st-applied">0/50</div>
+                  <button type="button" class="zd-mini-reset zd-reset-daily" title="手动清零今日投递计数（保留已投岗位去重）">${icon('reset', 11)}<span>清零</span></button>
+                </div>
               </div>
             </div>
 
@@ -226,7 +229,7 @@
                   <span class="zd-switch"><input type="checkbox" class="zd-unknown" /><span class="zd-slider"></span></span>
                 </label>
               </div>
-              <div class="zd-hint" style="margin-top:8px">排序越靠前响应越快；默认仅对通过基本条件的职位查活跃度，并自动缓存 4 小时。</div>
+              <div class="zd-hint" style="margin-top:8px">选「仅在线」且未开 JD/AI 筛选时，直接按列表在线状态筛除（0 详情请求），最省风控额度。</div>
             </div>
 
             <div class="zd-group">
@@ -327,11 +330,15 @@
                 </div>
               </div>
               <div class="zd-row">
-                <label class="zd-inline-lbl">本轮最多检查</label><input class="zd-max" type="number" min="1" style="width:66px" /><span class="zd-unit">个</span>
+                <label class="zd-inline-lbl">本轮最多检查</label><input class="zd-max" type="number" min="1" style="width:62px" /><span class="zd-unit">个</span>
               </div>
               <div class="zd-row">
                 <label class="zd-inline-lbl">请求间隔</label>
-                <input class="zd-dmin" type="number" min="300" style="width:68px" /><span class="zd-unit">~</span><input class="zd-dmax" type="number" min="300" style="width:68px" /><span class="zd-unit">ms</span>
+                <input class="zd-dmin" type="number" min="300" style="width:64px" /><span class="zd-unit">~</span><input class="zd-dmax" type="number" min="300" style="width:64px" /><span class="zd-unit">ms</span>
+              </div>
+              <div class="zd-row">
+                <label class="zd-inline-lbl">每</label><input class="zd-batch-size" type="number" min="0" style="width:52px" /><span class="zd-unit">次冷却</span>
+                <input class="zd-batch-sec" type="number" min="0" style="width:52px" /><span class="zd-unit">秒 (0=关闭)</span>
               </div>
               <div class="zd-switch-list">
                 <label class="zd-switch-row">
@@ -341,6 +348,10 @@
                 <label class="zd-switch-row">
                   <span>自动滚动 / 翻页加载更多</span>
                   <span class="zd-switch"><input type="checkbox" class="zd-more" /><span class="zd-slider"></span></span>
+                </label>
+                <label class="zd-switch-row" title="接口均失败时才抓取详情页 HTML（易触发风控，默认关闭）">
+                  <span>允许详情 HTML 兜底（易风控）</span>
+                  <span class="zd-switch"><input type="checkbox" class="zd-html-fb" /><span class="zd-slider"></span></span>
                 </label>
               </div>
             </div>
@@ -370,6 +381,13 @@
                   <label class="zd-inline-lbl">每日上限</label><input class="zd-daily-limit" type="number" min="1" max="300" style="width:60px" /><span class="zd-unit">个</span>
                   <label class="zd-inline-lbl" style="margin-left:8px">投递间隔</label>
                   <input class="zd-amin" type="number" min="1000" style="width:66px" /><span class="zd-unit">~</span><input class="zd-amax" type="number" min="1000" style="width:66px" /><span class="zd-unit">ms</span>
+                </div>
+                <div class="zd-apply-counter-bar">
+                  <span class="zd-ac-info">今日已投 <strong class="zd-ai-today-cnt">0</strong> 个 · 历史去重 <strong class="zd-applied-total">0</strong> 个</span>
+                  <div class="zd-ac-btns">
+                    <button type="button" class="zd-mini-reset zd-reset-daily-2" title="仅将今日投递数归零">清零计数</button>
+                    <button type="button" class="zd-mini-reset zd-clear-applied-2" title="清零今日计数并清空已投岗位去重记录">清空记录</button>
+                  </div>
                 </div>
                 <label class="zd-fld"><span>兜底招呼语（AI 关闭或调用失败时使用）</span>
                   <textarea class="zd-fallback-greet" rows="2" placeholder="输入通用开场白..."></textarea>
@@ -522,7 +540,7 @@
     function setCollapsed(v, persist) {
       panel.classList.toggle('zd-collapsed', !!v);
       pill.classList.toggle('zd-show', !!v);
-      if (persist) chrome.storage.local.set({ zdtd_ui_collapsed: !!v });
+      if (persist) storageSet({ zdtd_ui_collapsed: !!v });
     }
     $('.zd-min').onclick = () => setCollapsed(true, true);
     pill.onclick = () => setCollapsed(false, true);
@@ -704,8 +722,11 @@
       $('.zd-max').value = s.maxJobs;
       $('.zd-dmin').value = s.delayMin;
       $('.zd-dmax').value = s.delayMax;
+      $('.zd-batch-size').value = s.batchSize ?? 15;
+      $('.zd-batch-sec').value = s.batchCooldownSec ?? 15;
       $('.zd-hide').checked = !!s.hideUnmatched;
       $('.zd-more').checked = !!s.autoLoadMore;
+      $('.zd-html-fb').checked = !!s.allowHtmlFallback;
 
       $('.zd-greet-mode').value = s.greetingMode || 'default';
       $('.zd-daily-limit').value = s.dailyApplyLimit;
@@ -764,8 +785,11 @@
         maxJobs: num('.zd-max', DEFAULT_PROFILE_SETTINGS.maxJobs, 1),
         delayMin: dmin,
         delayMax: dmax,
+        batchSize: num('.zd-batch-size', DEFAULT_PROFILE_SETTINGS.batchSize, 0),
+        batchCooldownSec: num('.zd-batch-sec', DEFAULT_PROFILE_SETTINGS.batchCooldownSec, 0),
         hideUnmatched: $('.zd-hide').checked,
         autoLoadMore: $('.zd-more').checked,
+        allowHtmlFallback: $('.zd-html-fb').checked,
         greetingMode: $('.zd-greet-mode').value,
         dailyApplyLimit: num('.zd-daily-limit', DEFAULT_PROFILE_SETTINGS.dailyApplyLimit, 1),
         applyDelayMin: amin,
@@ -808,6 +832,9 @@
     $('.zd-clear-logs').onclick = () => callbacks.onClearLogs();
     $('.zd-clear-cache').onclick = () => callbacks.onClearCache();
     $('.zd-clear-applied').onclick = () => callbacks.onClearApplied();
+    $('.zd-clear-applied-2').onclick = () => callbacks.onClearApplied();
+    $('.zd-reset-daily').onclick = () => callbacks.onResetDaily && callbacks.onResetDaily();
+    $('.zd-reset-daily-2').onclick = () => callbacks.onResetDaily && callbacks.onResetDaily();
 
     $('.zd-results').addEventListener('click', (e) => {
       const btn = e.target.closest('button[data-act]');
@@ -834,11 +861,13 @@
     };
 
     // -------------------------------------------------------- 视图更新 API
-    function renderStats({ total, pass, fail, appliedToday, dailyLimit, checked, maxJobs }) {
+    function renderStats({ total, pass, fail, appliedToday, dailyLimit, appliedTotal, checked, maxJobs }) {
       $('.zd-st-total').textContent = String(total);
       $('.zd-st-pass').textContent = String(pass);
       $('.zd-st-fail').textContent = String(fail);
       $('.zd-st-applied').textContent = `${appliedToday}/${dailyLimit}`;
+      if ($('.zd-ai-today-cnt')) $('.zd-ai-today-cnt').textContent = String(appliedToday);
+      if ($('.zd-applied-total')) $('.zd-applied-total').textContent = String(appliedTotal ?? 0);
       pill.querySelector('.zd-pill-cnt').textContent = String(pass);
       const pct = maxJobs > 0 ? Math.min(100, Math.round((checked / maxJobs) * 100)) : 0;
       $('.zd-progress-fill').style.width = pct + '%';

@@ -42,39 +42,43 @@
   }
 
   async function run() {
-    const r = await chrome.storage.local.get('zdtd_pending_greeting');
-    const g = r.zdtd_pending_greeting;
-    if (!g || !g.text || Date.now() - g.ts > 2 * 60 * 1000) return;
-    await chrome.storage.local.remove('zdtd_pending_greeting');
+    let r;
+    try {
+      if (!chrome.runtime || !chrome.runtime.id) return;
+      r = await chrome.storage.local.get('zdtd_pending_greeting');
+      const g = r.zdtd_pending_greeting;
+      if (!g || !g.text || Date.now() - g.ts > 2 * 60 * 1000) return;
+      await chrome.storage.local.remove('zdtd_pending_greeting');
 
-    let input = null;
-    for (let i = 0; i < 30; i++) {
-      input = findChatInput();
-      if (input) break;
-      await sleep(300);
-    }
-    if (!input) {
-      showToast('未找到聊天输入框，请手动粘贴招呼语', '#dc2626');
-      return;
-    }
+      let input = null;
+      for (let i = 0; i < 30; i++) {
+        input = findChatInput();
+        if (input) break;
+        await sleep(300);
+      }
+      if (!input) {
+        showToast('未找到聊天输入框，请手动粘贴招呼语', '#dc2626');
+        return;
+      }
 
-    setInputValue(input, g.text);
-    if (g.autoSend) {
-      await sleep(700);
-      const btn = findSendButton();
-      if (btn) {
-        btn.click();
-        showToast(`已自动发送 AI 招呼语（${g.jobName || ''}）`, '#0d9488');
-        if (g.autoCloseTab) {
-          await sleep(1400);
-          chrome.runtime.sendMessage({ type: 'zdtd-close-sender-tab' });
+      setInputValue(input, g.text);
+      if (g.autoSend) {
+        await sleep(700);
+        const btn = findSendButton();
+        if (btn) {
+          btn.click();
+          showToast(`已自动发送 AI 招呼语（${g.jobName || ''}）`, '#0d9488');
+          if (g.autoCloseTab) {
+            await sleep(1400);
+            try { chrome.runtime.sendMessage({ type: 'zdtd-close-sender-tab' }); } catch (_) {}
+          }
+        } else {
+          showToast('AI 招呼语已填入，未检测到发送按钮，请手动发送', '#d97706');
         }
       } else {
-        showToast('AI 招呼语已填入，未检测到发送按钮，请手动发送', '#d97706');
+        showToast(`AI 招呼语已填入（${g.jobName || ''}），确认无误后按回车发送`, '#0d9488');
       }
-    } else {
-      showToast(`AI 招呼语已填入（${g.jobName || ''}），确认无误后按回车发送`, '#0d9488');
-    }
+    } catch (e) { /* ignore invalidated context */ }
   }
 
   run().catch(() => {});
