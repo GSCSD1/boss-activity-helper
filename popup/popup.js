@@ -167,11 +167,14 @@ $('resetDaily').onclick = async () => {
 let latestUpdateInfo = null;
 function renderPopupUpdate(info) {
   const btn = $('verBtn');
+  const tag = $('verTag');
+  const cur = (chrome.runtime.getManifest && chrome.runtime.getManifest().version) || '0.2.2';
+  if (tag) tag.textContent = `v${cur}`;
   if (!btn) return;
-  const cur = (chrome.runtime.getManifest && chrome.runtime.getManifest().version) || '0.2.1';
+  btn.disabled = false;
   if (!info || !info.ok) {
     btn.classList.remove('has-update');
-    btn.textContent = `v${cur}`;
+    btn.textContent = '检查更新';
     return;
   }
   latestUpdateInfo = info;
@@ -181,27 +184,31 @@ function renderPopupUpdate(info) {
     btn.title = `发现 GitHub 新版本 v${info.remoteVersion}，点击打开下载页面`;
   } else {
     btn.classList.remove('has-update');
-    btn.textContent = `v${info.currentVersion || cur}`;
+    btn.textContent = '检查更新';
     btn.title = `当前已是最新 v${info.currentVersion || cur}，点击重新检查`;
   }
 }
 
 async function checkPopupUpdate(force) {
   const btn = $('verBtn');
-  if (force && btn) btn.textContent = '检查中…';
+  if (force && btn) {
+    btn.disabled = true;
+    btn.textContent = '检查中…';
+  }
   try {
     const res = await chrome.runtime.sendMessage({ type: 'zdtd-check-update', payload: { force: !!force } });
     renderPopupUpdate(res);
     if (force) {
       if (res && res.ok) {
         $('msg').textContent = res.hasUpdate
-          ? `发现新版本 v${res.remoteVersion}，再次点击版本号打开下载页`
+          ? `发现新版本 v${res.remoteVersion}，点击「发现 v${res.remoteVersion}」打开下载页`
           : `当前已是最新版本 v${res.currentVersion}`;
       } else {
         $('msg').textContent = `检查更新失败：${(res && res.error) || '网络异常'}`;
       }
     }
   } catch (e) {
+    renderPopupUpdate(null);
     if (force) $('msg').textContent = '检查更新失败，请稍后重试';
   }
 }

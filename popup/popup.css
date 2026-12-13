@@ -108,9 +108,13 @@ button.primary {
 button.primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
 
 .title-row { display: flex; align-items: center; gap: 6px; }
-.ver-btn {
-  padding: 1px 7px; border-radius: 999px; font-size: 10.5px; font-weight: 600;
-  border: 1px solid #ccfbf1; background: #f0fdfa; color: #0f766e; cursor: pointer;
+.ver-tag {
+  padding: 1px 6px; border-radius: 999px; font-size: 10.5px; font-weight: 600;
+  background: #f0fdfa; border: 1px solid #ccfbf1; color: #0f766e;
 }
-.ver-btn:hover { background: #ccfbf1; }
+.ver-btn {
+  padding: 1px 8px; border-radius: 999px; font-size: 10.5px; font-weight: 600;
+  border: 1px solid var(--border); background: #fff; color: var(--text-2); cursor: pointer;
+}
+.ver-btn:hover { background: #f0fdfa; border-color: #99f6e4; color: #0f766e; }
 .ver-btn.has-update { background: #fef3c7; border-color: #fcd34d; color: #92400e; }

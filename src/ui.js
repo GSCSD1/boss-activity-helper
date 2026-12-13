@@ -108,7 +108,8 @@
             </div>
             <div class="zd-brand-text">
               <span class="zd-title">Boss 活跃度工作台</span>
-              <button type="button" class="zd-ver zd-check-update" title="点击检查 GitHub 最新版本">v${esc(extVersion)}</button>
+              <span class="zd-ver">v${esc(extVersion)}</span>
+              <button type="button" class="zd-check-update" title="检查 GitHub 最新版本">${icon('reset', 11)}<span class="zd-check-update-txt">检查更新</span></button>
             </div>
           </div>
 
@@ -1040,23 +1041,31 @@
       $('.zd-drawer-chat').disabled = !!loading;
     }
 
+    function setUpdateChecking(checking) {
+      const btn = $('.zd-check-update');
+      const txt = $('.zd-check-update-txt');
+      if (!btn || !txt) return;
+      btn.disabled = !!checking;
+      if (checking) txt.textContent = '检查中…';
+    }
+
     function renderUpdateInfo(info) {
       const verBtn = $('.zd-check-update');
+      const txt = $('.zd-check-update-txt');
       const bar = $('.zd-update-bar');
+      if (verBtn) verBtn.disabled = false;
       if (!info || !info.ok) {
-        if (verBtn) {
-          verBtn.classList.remove('has-update');
-          verBtn.textContent = `v${extVersion}`;
-        }
+        if (verBtn) verBtn.classList.remove('has-update');
+        if (txt) txt.textContent = '检查更新';
         return;
       }
       latestUpdateVer = info.remoteVersion || '';
       if (info.hasUpdate) {
         verBtn.classList.add('has-update');
-        verBtn.textContent = `v${info.currentVersion} → v${info.remoteVersion}`;
+        if (txt) txt.textContent = `发现 v${info.remoteVersion}`;
         verBtn.title = `发现新版本 v${info.remoteVersion}，点击重新检查`;
         if (!info.ignored) {
-          const noteTip = info.notes ? ` · ${info.notes.split('\n')[0].slice(0, 48)}` : '（git 用户可双击目录内 update.bat 一键拉取后刷新插件）';
+          const noteTip = info.notes ? ` · ${info.notes.split('\n')[0].slice(0, 48)}` : '（双击目录内 update.bat 一键更新后刷新插件）';
           $('.zd-upd-text').textContent = `v${info.remoteVersion} 已发布（当前 v${info.currentVersion}）${noteTip}`;
           $('.zd-upd-zip').href = info.zipUrl || 'https://github.com/GSCSD1/boss-activity-helper/archive/refs/heads/main.zip';
           $('.zd-upd-repo').href = info.releaseUrl || 'https://github.com/GSCSD1/boss-activity-helper';
@@ -1066,7 +1075,7 @@
         }
       } else {
         verBtn.classList.remove('has-update');
-        verBtn.textContent = `v${info.currentVersion || extVersion}`;
+        if (txt) txt.textContent = '检查更新';
         verBtn.title = `当前已是最新 v${info.currentVersion || extVersion}，点击重新检查`;
         bar.style.display = 'none';
       }
@@ -1076,7 +1085,7 @@
       panel, pill, $,
       setCollapsed, switchTab, ensureCityOption,
       renderProfiles, applySettings, readSettings,
-      renderStats, setStatus, setAiTestMsg, renderRunButton, renderUpdateInfo,
+      renderStats, setStatus, setAiTestMsg, renderRunButton, renderUpdateInfo, setUpdateChecking,
       renderResults, renderBreakdown, renderLogs, openGreetingDrawer,
       destroy() { panel.remove(); pill.remove(); }
     };

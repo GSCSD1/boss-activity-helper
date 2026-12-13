@@ -1148,15 +1148,17 @@
         addLog('pass', '计数', '已手动清空本地投递记录与今日计数');
       },
       async onCheckUpdate() {
+        ui.setUpdateChecking(true);
         ui.setStatus('正在检查 GitHub 最新版本…');
         const res = await callBackground('zdtd-check-update', { force: true });
         if (!res.ok) {
+          ui.renderUpdateInfo(null);
           ui.setStatus(`检查更新失败：${res.error || '无法连接 GitHub'}`, true);
           return;
         }
         ui.renderUpdateInfo({ ...res, ignored: false });
         if (res.hasUpdate) {
-          ui.setStatus(`发现新版本 v${res.remoteVersion}（当前 v${res.currentVersion}），可下载覆盖或双击 update.bat 更新`);
+          ui.setStatus(`发现新版本 v${res.remoteVersion}（当前 v${res.currentVersion}），可双击 update.bat 一键更新或下载 ZIP 覆盖`);
           addLog('ai', '更新', `发现 GitHub 新版本 v${res.remoteVersion}`);
         } else {
           ui.setStatus(`当前已是最新版本 v${res.currentVersion}`);

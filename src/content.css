@@ -540,11 +540,13 @@
 
 /* GitHub 版本更新检查与提示条 */
 #zdtd-panel .zd-check-update {
-  border: 1px solid #ccfbf1; background: #f0fdfa; color: #0f766e;
-  border-radius: 999px; padding: 1px 8px; font-size: 11px; font-weight: 600;
-  cursor: pointer; transition: all .15s; line-height: 18px;
+  display: inline-flex; align-items: center; gap: 4px;
+  border: 1px solid var(--zd-border); background: #fff; color: var(--zd-text-2);
+  border-radius: 999px; padding: 2px 9px; font-size: 11px; font-weight: 600;
+  cursor: pointer; transition: all .15s; line-height: 17px; white-space: nowrap;
 }
-#zdtd-panel .zd-check-update:hover { background: #ccfbf1; border-color: #99f6e4; }
+#zdtd-panel .zd-check-update:hover { background: #f0fdfa; border-color: #99f6e4; color: #0f766e; }
+#zdtd-panel .zd-check-update:disabled { opacity: .65; cursor: wait; }
 #zdtd-panel .zd-check-update.has-update {
   background: #fef3c7; border-color: #fcd34d; color: #92400e;
 }
