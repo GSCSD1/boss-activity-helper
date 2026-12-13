@@ -1066,69 +1066,131 @@
       });
     }
 
+    const renderedCards = new Map();
+
+    function jobCardSig(j) {
+      return `${j.activeText || ''}|${j.activeRank ?? ''}|${j.aiScore ?? ''}|${j.aiReason || ''}|${j.applied ? 1 : 0}|${j.salary || ''}|${j.name || ''}`;
+    }
+
+    function jobCardBadgesHtml(j) {
+      const rankCls = j.activeRank > 10 ? 'x' : j.activeRank;
+      const aiBadge = j.aiScore != null
+        ? `<span class="zd-ai-pill" title="${esc(j.aiReason || '')}">AI ${j.aiScore}分</span>` : '';
+      const appliedBadge = j.applied
+        ? `<span class="zd-applied-pill">已投递</span>` : '';
+      return `<span class="zd-tag r${rankCls}"><i class="zd-dot"></i>${esc(j.activeText || '未知')}</span>${aiBadge}${appliedBadge}`;
+    }
+
+    function buildJobCard(j, jobUrlFn) {
+      const tags = [j.city, j.exp, j.degree, j.scale].filter(Boolean)
+        .slice(0, 3)
+        .map((t) => `<span class="zd-meta-tag">${esc(t)}</span>`).join('');
+      const el = document.createElement('div');
+      el.className = 'zd-item';
+      el.dataset.jobId = j.id;
+      el.innerHTML = `
+        <div class="zd-item-hd">
+          ${logoHtml(j)}
+          <div class="zd-item-title-col">
+            <div class="zd-item-title-row">
+              <a class="zd-name" href="${esc(jobUrlFn(j))}" target="_blank" rel="noopener" title="${esc(j.name)}">${esc(j.name)}</a>
+              <span class="zd-sal2">${esc(j.salary)}</span>
+            </div>
+            <div class="zd-co-name">${esc(j.company)}</div>
+          </div>
+        </div>
+
+        <div class="zd-meta-row">${tags}</div>
+
+        <div class="zd-hr-strip">
+          <div class="zd-hr-left">
+            ${hrAvatarHtml(j)}
+            <span class="zd-hr-name">${esc(j.bossName || '招聘负责人')}${j.bossTitle ? ' · ' + esc(j.bossTitle) : ''}</span>
+          </div>
+          <div class="zd-hr-badges">${jobCardBadgesHtml(j)}</div>
+        </div>
+
+        <div class="zd-ai-reason" style="${j.aiReason ? '' : 'display:none'}">${icon('sparkles', 12)}<span class="zd-ai-reason-txt">${esc(j.aiReason || '')}</span></div>
+
+        <div class="zd-item-ops">
+          <a class="zd-mini-link" href="${esc(jobUrlFn(j))}" target="_blank" rel="noopener">${icon('external', 12)}<span>详情</span></a>
+          <button type="button" class="zd-mini-btn" data-act="greet" data-id="${esc(j.id)}">${icon('sparkles', 12)}<span>招呼语</span></button>
+          <button type="button" class="zd-mini-btn zd-mini-apply" data-act="apply" data-id="${esc(j.id)}"${j.applied ? ' disabled' : ''}>${icon('send', 12)}<span class="zd-apply-lbl">${j.applied ? '已打招呼' : '打招呼'}</span></button>
+        </div>`;
+      attachAvatarErrorHandlers(el);
+      return el;
+    }
+
+    function patchJobCard(el, j) {
+      const badges = el.querySelector('.zd-hr-badges');
+      if (badges) badges.innerHTML = jobCardBadgesHtml(j);
+      const reasonEl = el.querySelector('.zd-ai-reason');
+      if (reasonEl) {
+        reasonEl.style.display = j.aiReason ? '' : 'none';
+        const rtxt = reasonEl.querySelector('.zd-ai-reason-txt');
+        if (rtxt) rtxt.textContent = j.aiReason || '';
+      }
+      const applyBtn = el.querySelector('.zd-mini-apply');
+      if (applyBtn) {
+        applyBtn.disabled = !!j.applied;
+        const lbl = applyBtn.querySelector('.zd-apply-lbl');
+        if (lbl) lbl.textContent = j.applied ? '已打招呼' : '打招呼';
+      }
+    }
+
     function renderResults(passedList, jobUrlFn) {
       $('.zd-res-cnt').textContent = `${passedList.length} 个`;
       const box = $('.zd-results');
       if (!passedList.length) {
-        box.innerHTML = `
-          <div class="zd-empty-card">
-            <img class="zd-empty-img" src="${esc(emptySrc)}" alt="" />
-            <div class="zd-empty-info">
-              <div class="zd-empty-title">暂无符合条件的职位</div>
-              <div class="zd-empty-desc">输入目标岗位并点击「开始筛选」，插件将自动核验每位 HR 的在线与近期活跃度，同时过滤外包与不符合 JD 要求的职位。</div>
-            </div>
-          </div>`;
-        const ei = box.querySelector('.zd-empty-img');
-        if (ei) ei.addEventListener('error', () => { ei.style.display = 'none'; });
+        renderedCards.clear();
+        if (!box.querySelector('.zd-empty-card')) {
+          box.innerHTML = `
+            <div class="zd-empty-card">
+              <img class="zd-empty-img" src="${esc(emptySrc)}" alt="" />
+              <div class="zd-empty-info">
+                <div class="zd-empty-title">暂无符合条件的职位</div>
+                <div class="zd-empty-desc">输入目标岗位并点击「开始筛选」，插件将自动核验每位 HR 的在线与近期活跃度，同时过滤外包与不符合 JD 要求的职位。</div>
+              </div>
+            </div>`;
+          const ei = box.querySelector('.zd-empty-img');
+          if (ei) ei.addEventListener('error', () => { ei.style.display = 'none'; });
+        }
         return;
       }
 
-      box.innerHTML = `<div class="zd-job-grid">${passedList.map((j) => {
-        const rankCls = j.activeRank > 10 ? 'x' : j.activeRank;
-        const aiBadge = j.aiScore != null
-          ? `<span class="zd-ai-pill" title="${esc(j.aiReason || '')}">AI ${j.aiScore}分</span>` : '';
-        const appliedBadge = j.applied
-          ? `<span class="zd-applied-pill">已投递</span>` : '';
-        const tags = [j.city, j.exp, j.degree, j.scale].filter(Boolean)
-          .slice(0, 3)
-          .map((t) => `<span class="zd-meta-tag">${esc(t)}</span>`).join('');
-        return `
-          <div class="zd-item">
-            <div class="zd-item-hd">
-              ${logoHtml(j)}
-              <div class="zd-item-title-col">
-                <div class="zd-item-title-row">
-                  <a class="zd-name" href="${esc(jobUrlFn(j))}" target="_blank" rel="noopener" title="${esc(j.name)}">${esc(j.name)}</a>
-                  <span class="zd-sal2">${esc(j.salary)}</span>
-                </div>
-                <div class="zd-co-name">${esc(j.company)}</div>
-              </div>
-            </div>
+      let grid = box.querySelector(':scope > .zd-job-grid');
+      if (!grid) {
+        box.innerHTML = '';
+        grid = document.createElement('div');
+        grid.className = 'zd-job-grid';
+        box.appendChild(grid);
+        renderedCards.clear();
+      }
 
-            <div class="zd-meta-row">${tags}</div>
+      const nextIds = new Set(passedList.map((j) => j.id));
+      for (const [id, entry] of renderedCards.entries()) {
+        if (!nextIds.has(id)) {
+          entry.el.remove();
+          renderedCards.delete(id);
+        }
+      }
 
-            <div class="zd-hr-strip">
-              <div class="zd-hr-left">
-                ${hrAvatarHtml(j)}
-                <span class="zd-hr-name">${esc(j.bossName || '招聘负责人')}${j.bossTitle ? ' · ' + esc(j.bossTitle) : ''}</span>
-              </div>
-              <div class="zd-hr-badges">
-                <span class="zd-tag r${rankCls}"><i class="zd-dot"></i>${esc(j.activeText || '未知')}</span>
-                ${aiBadge}${appliedBadge}
-              </div>
-            </div>
-
-            ${j.aiReason ? `<div class="zd-ai-reason">${icon('sparkles', 12)}<span>${esc(j.aiReason)}</span></div>` : ''}
-
-            <div class="zd-item-ops">
-              <a class="zd-mini-link" href="${esc(jobUrlFn(j))}" target="_blank" rel="noopener">${icon('external', 12)}<span>详情</span></a>
-              <button type="button" class="zd-mini-btn" data-act="greet" data-id="${esc(j.id)}">${icon('sparkles', 12)}<span>招呼语</span></button>
-              <button type="button" class="zd-mini-btn zd-mini-apply" data-act="apply" data-id="${esc(j.id)}"${j.applied ? ' disabled' : ''}>${icon('send', 12)}<span>${j.applied ? '已打招呼' : '打招呼'}</span></button>
-            </div>
-          </div>`;
-      }).join('')}</div>`;
-
-      attachAvatarErrorHandlers(box);
+      for (let i = 0; i < passedList.length; i++) {
+        const j = passedList[i];
+        const sig = jobCardSig(j);
+        let entry = renderedCards.get(j.id);
+        if (!entry) {
+          const el = buildJobCard(j, jobUrlFn);
+          entry = { el, sig };
+          renderedCards.set(j.id, entry);
+        } else if (entry.sig !== sig) {
+          patchJobCard(entry.el, j);
+          entry.sig = sig;
+        }
+        if (grid.children[i] !== entry.el) {
+          grid.insertBefore(entry.el, grid.children[i] || null);
+        }
+      }
     }
 
     function renderBreakdown(counts) {

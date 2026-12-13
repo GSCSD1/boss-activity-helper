@@ -915,11 +915,55 @@
   function refreshAllViews() {
     updateStats();
     if (!ui) return;
-    const passed = [...jobs.values()]
-      .filter((j) => j.status === 'pass')
-      .sort((a, b) => (a.activeRank ?? UNKNOWN_RANK) - (b.activeRank ?? UNKNOWN_RANK));
+    const passed = [...jobs.values()].filter((j) => j.status === 'pass');
+    // 筛选运行期间保持发现顺序尾部追加，不反复重排导致卡片跳动；结束或停止后再统一按活跃度排序
+    if (!running) {
+      passed.sort((a, b) => (a.activeRank ?? UNKNOWN_RANK) - (b.activeRank ?? UNKNOWN_RANK));
+    }
     ui.renderResults(passed, jobUrl);
     ui.renderBreakdown(breakdown);
+  }
+
+  /** 规则变更时立即对已检查过的岗位做本地重算（0 网络请求，修改筛选规则立即可见） */
+  function reevaluateCheckedJobs() {
+    if (running) return;
+    const hasEvaluated = [...jobs.values()].some((j) => j.status === 'pass' || j.status === 'fail');
+    if (!hasEvaluated) return;
+    const runCtx = { seenCompanies: new Set(), appliedIds: new Set(Object.keys(appliedMap)) };
+    breakdown = {};
+    for (const job of jobs.values()) {
+      if (job.status !== 'pass' && job.status !== 'fail') continue;
+      const r1 = evaluateBasic(job, settings, runCtx);
+      if (!r1.pass) {
+        job.status = 'fail';
+        job.reason = r1.reason;
+        incBreakdown(r1.category);
+        continue;
+      }
+      if (job.activeRank == null) {
+        job.status = 'pending';
+        job.reason = '';
+        continue;
+      }
+      const r2 = evaluateDetail(job, settings);
+      if (!r2.pass) {
+        job.status = 'fail';
+        job.reason = r2.reason;
+        incBreakdown(r2.category);
+        continue;
+      }
+      if (settings.aiMatchEnabled && job.aiScore != null && job.aiScore < settings.aiMatchMinScore) {
+        job.status = 'fail';
+        job.reason = `AI ${job.aiScore}分 < ${settings.aiMatchMinScore}`;
+        incBreakdown('AI 匹配度不足');
+        continue;
+      }
+      job.status = 'pass';
+      job.reason = '';
+      if (job.company) runCtx.seenCompanies.add(job.company.toLowerCase());
+    }
+    decorateAll();
+    refreshAllViews();
   }
 
   // ---------------------------------------------------------------- 页面卡片标记
@@ -1015,6 +1059,7 @@
       onSettingsChange(target) {
         settings = ui.readSettings(settings);
         saveStore();
+        reevaluateCheckedJobs();
         updateStats();
         if (target && target.classList && target.classList.contains('zd-hide')) decorateAll();
       },
@@ -1032,6 +1077,7 @@
         ui.applySettings(settings, false);
         ui.renderProfiles(profiles, activeProfileId);
         saveStore();
+        reevaluateCheckedJobs();
         decorateAll();
         updateStats();
         addLog('pass', '方案', `已切换配置方案「${found.name}」`);
@@ -1205,6 +1251,7 @@
         settings = { ...ui.readSettings(settings), ...res.rules };
         await saveStore();
         ui.applySettings(settings, true);
+        reevaluateCheckedJobs();
         ui.setRulesMsg(`已导入 ${res.count} 项筛选规则${fileName ? `（${fileName}）` : ''}并自动保存`, true);
         addLog('pass', '规则', `已从${fileName ? `「${fileName}」` : '文件'}导入 ${res.count} 项筛选规则`);
       },
@@ -1212,6 +1259,7 @@
         settings = { ...ui.readSettings(settings), ...extractRuleSettings(DEFAULT_PROFILE_SETTINGS) };
         await saveStore();
         ui.applySettings(settings, true);
+        reevaluateCheckedJobs();
         ui.setRulesMsg('已恢复为默认筛选规则并保存', true);
         addLog('pass', '规则', '已将当前方案筛选规则恢复为默认值');
       }
