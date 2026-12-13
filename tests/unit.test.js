@@ -54,7 +54,8 @@ test('normalizeStore 兼容旧版单一 settings 迁移到多方案', () => {
   assert.strictEqual(n.activeProfileId, n.profiles[0].id);
   assert.strictEqual(n.profiles[0].settings.keyword, 'Java');
   assert.strictEqual(n.profiles[0].settings.maxActiveRank, 1);
-  assert.strictEqual(n.profiles[0].settings.useOutsourceList, true);
+  assert.strictEqual(n.profiles[0].settings.excludeContacted, true);
+  assert.strictEqual(n.profiles[0].settings.excludeWords, '实习');
 });
 
 test('parseAiMatchResponse 支持标准 JSON、DeepSeek-R1 <think> 和纯文本回退', () => {
@@ -84,7 +85,18 @@ test('matchTerm 支持 fuzzy / exact / regex 三种模式且非法正则不崩�
 });
 
 test('evaluateBasic 覆盖外包库、猎头、已沟通、同公司去重、薪资/规模/经验/学历', () => {
-  const base = { ...ZD.DEFAULT_PROFILE_SETTINGS, minSalaryK: 15, maxSalaryK: 30, scales: ['100-499人'], experiences: ['3-5年'], degrees: ['本科'], dedupeCompany: true };
+  const base = {
+    ...ZD.DEFAULT_PROFILE_SETTINGS,
+    excludeHunter: true,
+    useOutsourceList: true,
+    excludeCompanies: '',
+    minSalaryK: 15,
+    maxSalaryK: 30,
+    scales: ['100-499人'],
+    experiences: ['3-5年'],
+    degrees: ['本科'],
+    dedupeCompany: true
+  };
   const okJob = { id: 'j1', name: '前端开发', company: '极客科技', salary: '20-28K', scale: '100-499人', exp: '3-5年', degree: '本科' };
   const runCtx = { seenCompanies: new Set(), appliedIds: new Set(['applied_1']) };
 
@@ -137,4 +149,37 @@ test('compareSemver 正确比较语义化版本号', () => {
   assert.strictEqual(ZD.compareSemver('v0.10.0', '0.2.9'), 1);
   assert.strictEqual(ZD.compareSemver('v1.0.0', '1.0.0'), 0);
   assert.strictEqual(ZD.compareSemver('0.2.1', '0.2.2'), -1);
+});
+
+test('默认筛选规则与 JSON 规则导出/导入校验', () => {
+  const def = ZD.DEFAULT_PROFILE_SETTINGS;
+  assert.strictEqual(def.maxActiveRank, 3);
+  assert.strictEqual(def.excludeWords, '实习');
+  assert.strictEqual(def.excludeCompanies, '外企德科,科锐国际,万宝盛华,勇冠睿智,南京朗钧企业管理,神州锐达数字能源,某');
+  assert.strictEqual(def.minSalaryK, 8);
+  assert.deepStrictEqual([...def.scales], ['0-20人', '20-99人', '100-499人', '500-999人', '1000-9999人']);
+  assert.strictEqual(def.excludeHunter, false);
+  assert.strictEqual(def.useOutsourceList, false);
+  assert.strictEqual(def.scanJdOutsource, false);
+  assert.strictEqual(def.excludeContacted, true);
+  assert.strictEqual(def.maxJobs, 300);
+
+  const exported = ZD.exportRulesPayload({ ...def, aiApiKey: 'sk-secret', resumeText: '机密简历' }, '我的方案');
+  assert.strictEqual(exported.type, 'boss-activity-helper-rules');
+  assert.strictEqual('aiApiKey' in exported.rules, false);
+  assert.strictEqual('resumeText' in exported.rules, false);
+
+  const parsed = ZD.parseImportedRules(JSON.stringify(exported));
+  assert.strictEqual(parsed.ok, true);
+  assert.strictEqual(parsed.rules.minSalaryK, 8);
+  assert.strictEqual(parsed.rules.maxJobs, 300);
+
+  const plain = ZD.parseImportedRules('{"excludeCompanies":"A,B","minSalaryK":18,"scales":["20-99人","非法规模"],"aiApiKey":"should-ignore"}');
+  assert.strictEqual(plain.ok, true);
+  assert.strictEqual(plain.rules.excludeCompanies, 'A,B');
+  assert.deepStrictEqual([...plain.rules.scales], ['20-99人']);
+  assert.strictEqual('aiApiKey' in plain.rules, false);
+
+  assert.strictEqual(ZD.parseImportedRules('{bad json').ok, false);
+  assert.strictEqual(ZD.parseImportedRules('{"unknown":1}').ok, false);
 });

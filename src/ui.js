@@ -219,6 +219,19 @@
 
         <!-- TAB 2: 筛选规则（横向 Bento 卡片网格） -->
         <div class="zd-pane" data-pane="filters">
+          <div class="zd-rules-bar">
+            <div class="zd-rules-bar-left">
+              <span class="zd-rules-bar-title">${icon('sliders', 13)}<span>规则配置管理</span></span>
+              <span class="zd-rules-msg">导出不含 AI 密钥与简历，可安全分享或跨设备导入</span>
+            </div>
+            <div class="zd-rules-bar-actions">
+              <input type="file" class="zd-rules-file" accept=".json,application/json" style="display:none" />
+              <button type="button" class="zd-btn zd-ghost zd-rules-import">${icon('upload', 13)}<span>导入规则</span></button>
+              <button type="button" class="zd-btn zd-ghost zd-rules-export">${icon('download', 13)}<span>导出规则</span></button>
+              <button type="button" class="zd-btn zd-ghost zd-rules-reset">${icon('reset', 13)}<span>恢复默认</span></button>
+            </div>
+          </div>
+
           <div class="zd-bento-grid3">
             <div class="zd-group zd-group-hl">
               <div class="zd-group-hd">
@@ -655,6 +668,27 @@
       $('.zd-update-bar').style.display = 'none';
       if (latestUpdateVer && callbacks.onIgnoreUpdate) callbacks.onIgnoreUpdate(latestUpdateVer);
     };
+    $('.zd-rules-export').onclick = () => {
+      callbacks.onExportRules && callbacks.onExportRules();
+    };
+    $('.zd-rules-import').onclick = () => {
+      const inp = $('.zd-rules-file');
+      if (inp) inp.click();
+    };
+    $('.zd-rules-file').addEventListener('change', async (e) => {
+      const file = e.target.files && e.target.files[0];
+      e.target.value = '';
+      if (!file || !callbacks.onImportRules) return;
+      try {
+        const text = await file.text();
+        await callbacks.onImportRules(text, file.name);
+      } catch (err) {
+        setRulesMsg('读取文件失败：' + (err.message || err), false);
+      }
+    });
+    $('.zd-rules-reset').onclick = () => {
+      callbacks.onResetRules && callbacks.onResetRules();
+    };
 
     $('.zd-active-quick').addEventListener('change', () => {
       $('.zd-active').value = $('.zd-active-quick').value;
@@ -1041,6 +1075,13 @@
       $('.zd-drawer-chat').disabled = !!loading;
     }
 
+    function setRulesMsg(msg, isOk) {
+      const el = $('.zd-rules-msg');
+      if (!el) return;
+      el.textContent = msg || '';
+      el.className = 'zd-rules-msg' + (isOk === true ? ' ok' : (isOk === false ? ' err' : ''));
+    }
+
     function setUpdateChecking(checking) {
       const btn = $('.zd-check-update');
       const txt = $('.zd-check-update-txt');
@@ -1085,7 +1126,7 @@
       panel, pill, $,
       setCollapsed, switchTab, ensureCityOption,
       renderProfiles, applySettings, readSettings,
-      renderStats, setStatus, setAiTestMsg, renderRunButton, renderUpdateInfo, setUpdateChecking,
+      renderStats, setStatus, setAiTestMsg, setRulesMsg, renderRunButton, renderUpdateInfo, setUpdateChecking,
       renderResults, renderBreakdown, renderLogs, openGreetingDrawer,
       destroy() { panel.remove(); pill.remove(); }
     };

@@ -575,3 +575,20 @@
   padding: 4px 6px; cursor: pointer;
 }
 #zdtd-panel .zd-upd-dismiss:hover { color: #0f172a; }
+
+/* 筛选规则导入 / 导出 / 恢复默认栏 */
+#zdtd-panel .zd-rules-bar {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  padding: 8px 12px; margin-bottom: 10px; border-radius: 10px;
+  background: var(--zd-surface); border: 1px solid var(--zd-border);
+}
+#zdtd-panel .zd-rules-bar-left { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+#zdtd-panel .zd-rules-bar-title {
+  display: inline-flex; align-items: center; gap: 5px;
+  font-size: 12.5px; font-weight: 700; color: var(--zd-text);
+}
+#zdtd-panel .zd-rules-msg { font-size: 11.5px; color: var(--zd-text-3); }
+#zdtd-panel .zd-rules-msg.ok { color: var(--zd-success); font-weight: 600; }
+#zdtd-panel .zd-rules-msg.err { color: var(--zd-danger); font-weight: 600; }
+#zdtd-panel .zd-rules-bar-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+#zdtd-panel .zd-rules-bar-actions .zd-btn { padding: 5px 10px; font-size: 12px; }

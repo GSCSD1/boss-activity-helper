@@ -99,24 +99,24 @@
     matchMode: 'fuzzy',
     // 文本关键词
     includeWords: '',          // 职位名包含（任一）
-    excludeWords: '',          // 职位名排除
-    excludeCompanies: '',      // 排除公司
+    excludeWords: '实习',       // 职位名排除
+    excludeCompanies: '外企德科,科锐国际,万宝盛华,勇冠睿智,南京朗钧企业管理,神州锐达数字能源,某', // 排除公司
     jdIncludeWords: '',        // JD 正文包含（任一）
     jdExcludeWords: '',        // JD 正文排除
     // 属性条件
-    minSalaryK: 0,             // 薪资上限 >= minSalaryK
+    minSalaryK: 8,             // 薪资上限 >= minSalaryK
     maxSalaryK: 0,             // 薪资下限 <= maxSalaryK (0=不限)
     degrees: [],               // 学历多选（空=不限）
-    scales: [],                // 公司规模多选（空=不限）
+    scales: ['0-20人', '20-99人', '100-499人', '500-999人', '1000-9999人'], // 公司规模多选（空=不限）
     experiences: [],           // 工作经验多选（空=不限）
     // 外包/猎头/去重
-    excludeHunter: true,       // 排除猎头/代招
-    useOutsourceList: true,    // 启用内置常见 IT 外包公司黑名单
-    scanJdOutsource: true,     // 扫描 JD 正文中的外包/驻场/派遣字样
+    excludeHunter: false,      // 排除猎头/代招
+    useOutsourceList: false,   // 启用内置常见 IT 外包公司黑名单
+    scanJdOutsource: false,    // 扫描 JD 正文中的外包/驻场/派遣字样
     excludeContacted: true,    // 排除已沟通过的职位
     dedupeCompany: false,      // 同公司去重（每家公司仅保留 1 个）
-    // 运行控制（兼顾防风控：小批次 + 分段冷却 + 优先轻接口）
-    maxJobs: 25,               // 本轮最多检查的职位数
+    // 运行控制（兼顾防风控：分段冷却 + 优先轻接口）
+    maxJobs: 300,              // 本轮最多检查的职位数
     delayMin: 2200,            // 详情查询最小间隔(ms)
     delayMax: 4200,            // 详情查询最大间隔(ms)
     batchSize: 15,             // 每连续请求多少次后冷却一次（0=不冷却）
@@ -234,6 +234,7 @@
     search: '<circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>',
     send: '<line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/>',
     download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>',
+    upload: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/>',
     plus: '<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>',
     edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4 12.5-12.5z"/>',
     trash: '<polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/>',
@@ -257,6 +258,95 @@
   function icon(name, size = 15) {
     const p = ICON_PATHS[name] || '';
     return `<svg class="zd-svg" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`;
+  }
+
+  const RULE_KEYS = [
+    'maxActiveRank', 'keepUnknown', 'matchMode',
+    'includeWords', 'excludeWords', 'excludeCompanies',
+    'jdIncludeWords', 'jdExcludeWords',
+    'minSalaryK', 'maxSalaryK', 'degrees', 'scales', 'experiences',
+    'excludeHunter', 'useOutsourceList', 'scanJdOutsource',
+    'excludeContacted', 'dedupeCompany',
+    'maxJobs', 'delayMin', 'delayMax', 'batchSize', 'batchCooldownSec',
+    'allowHtmlFallback', 'hideUnmatched', 'autoLoadMore'
+  ];
+
+  function extractRuleSettings(settings) {
+    const src = settings || DEFAULT_PROFILE_SETTINGS;
+    const out = {};
+    for (const k of RULE_KEYS) {
+      const v = src[k] !== undefined ? src[k] : DEFAULT_PROFILE_SETTINGS[k];
+      out[k] = Array.isArray(v) ? [...v] : v;
+    }
+    return out;
+  }
+
+  function exportRulesPayload(settings, profileName) {
+    return {
+      type: 'boss-activity-helper-rules',
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      profileName: profileName || '默认方案',
+      rules: extractRuleSettings(settings)
+    };
+  }
+
+  function parseImportedRules(rawText) {
+    let data;
+    try {
+      data = typeof rawText === 'string' ? JSON.parse(rawText) : rawText;
+    } catch (e) {
+      return { ok: false, error: 'JSON 格式错误，请检查文件内容' };
+    }
+    if (!data || typeof data !== 'object' || Array.isArray(data)) {
+      return { ok: false, error: '无效的规则文件格式' };
+    }
+    const rawRules = (data.rules && typeof data.rules === 'object' && !Array.isArray(data.rules))
+      ? data.rules
+      : data;
+
+    const patch = {};
+    let count = 0;
+    for (const k of RULE_KEYS) {
+      if (!(k in rawRules)) continue;
+      const def = DEFAULT_PROFILE_SETTINGS[k];
+      const val = rawRules[k];
+      if (Array.isArray(def)) {
+        if (!Array.isArray(val)) continue;
+        const allowed = k === 'degrees' ? DEGREES : (k === 'scales' ? SCALES : EXPERIENCES);
+        patch[k] = val.filter((x) => typeof x === 'string' && allowed.includes(x));
+        count++;
+      } else if (typeof def === 'boolean') {
+        patch[k] = Boolean(val);
+        count++;
+      } else if (typeof def === 'number') {
+        const n = Number(val);
+        if (!Number.isFinite(n)) continue;
+        if (k === 'maxActiveRank') patch[k] = Math.max(0, Math.min(10, Math.round(n)));
+        else if (k === 'maxJobs') patch[k] = Math.max(1, Math.round(n));
+        else if (k === 'delayMin' || k === 'delayMax') patch[k] = Math.max(300, Math.round(n));
+        else patch[k] = Math.max(0, Math.round(n));
+        count++;
+      } else if (k === 'matchMode') {
+        patch[k] = ['fuzzy', 'exact', 'regex'].includes(val) ? val : 'fuzzy';
+        count++;
+      } else {
+        patch[k] = String(val == null ? '' : val);
+        count++;
+      }
+    }
+    if (patch.delayMin != null && patch.delayMax != null && patch.delayMax < patch.delayMin) {
+      patch.delayMax = patch.delayMin;
+    }
+    if (!count) {
+      return { ok: false, error: '未识别到有效的筛选规则字段' };
+    }
+    return {
+      ok: true,
+      rules: patch,
+      count,
+      profileName: typeof data.profileName === 'string' ? data.profileName : ''
+    };
   }
 
   function compareSemver(a, b) {
@@ -310,6 +400,7 @@
     DEFAULT_SETTINGS: DEFAULT_PROFILE_SETTINGS, DEFAULT_PROFILE_SETTINGS,
     createProfile, normalizeStore, todayKey,
     splitWords, parseSalary, renderTemplate, parseAiMatchResponse, cleanGreetingText,
-    icon, compareSemver, extAlive, onExtInvalidated, storageGet, storageSet, storageRemove
+    icon, compareSemver, RULE_KEYS, extractRuleSettings, exportRulesPayload, parseImportedRules,
+    extAlive, onExtInvalidated, storageGet, storageSet, storageRemove
   };
 })(typeof window !== 'undefined' ? window : self);

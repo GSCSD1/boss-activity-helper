@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "BOSS直聘 活跃度求职助手",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "Boss 现代横向工作台版：HR 活跃度筛选 + JD 正文/外包/去重/正则过滤 + 多配置方案 + AI 匹配与个性化招呼语 + 自动投递。",
   "icons": {
     "16": "assets/icon-16.png",

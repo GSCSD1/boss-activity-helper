@@ -229,8 +229,12 @@ try {
   check(await popup.locator('#profileSel option').count() === 1, '默认方案已加载');
   const popBox = await popup.locator('main.grid').boundingBox();
   check(popBox && popBox.width > 560, `Popup 为横向双卡布局 (width=${popBox && Math.round(popBox.width)})`);
+  check(await popup.inputValue('#excludeWords') === '实习', '默认职位排除词为「实习」');
+  check(await popup.inputValue('#minSalaryK') === '8' && await popup.inputValue('#maxJobs') === '300', '默认薪资上限 ≥8K 且本轮最多检查 300');
   await popup.fill('#keyword', '前端');
   await popup.selectOption('#maxActiveRank', '3');
+  await popup.check('#excludeHunter');
+  await popup.check('#useOutsourceList');
   await popup.fill('#excludeWords', '实习');
   await popup.fill('#jdExcludeWords', '大小周');
   await popup.fill('#delayMin', '300');
@@ -248,6 +252,15 @@ try {
   // [3] 自动筛选：验证活跃度 + 外包库 + JD外包扫描 + JD排除词 + 已沟通 + 猎头
   console.log('\n[3] 完整筛选流水线（活跃度 + JD + 外包库 + 已沟通）');
   await page.waitForFunction(() => /完成/.test(document.querySelector('#zdtd-panel .zd-status')?.textContent || ''), null, { timeout: 30000 });
+  await page.click('#zdtd-panel .zd-tab[data-tab="logs"]');
+  await page.click('#zdtd-panel .zd-clear-logs');
+  await page.click('#zdtd-panel .zd-tab[data-tab="filters"]');
+  await page.check('#zdtd-panel .zd-jd-outsource', { force: true });
+  await page.dispatchEvent('#zdtd-panel .zd-jd-outsource', 'change');
+  await page.click('#zdtd-panel .zd-tab[data-tab="dashboard"]');
+  await page.click('#zdtd-panel .zd-start');
+  await page.waitForFunction(() => /完成/.test(document.querySelector('#zdtd-panel .zd-status')?.textContent || '') &&
+    document.querySelector('#zdtd-panel .zd-st-pass')?.textContent === '4', null, { timeout: 30000 });
   const passIds = await page.$$eval('#zdtd-panel .zd-item .zd-name', (els) =>
     els.map((a) => a.getAttribute('href').match(/job_detail\/([^.]+)\.html/)[1]).sort());
   // 期望通过：j1(在线), j2(刚刚活跃), j3(今日活跃), j4(3日内活跃)
@@ -519,6 +532,50 @@ try {
   await mp.waitForFunction(() => getComputedStyle(document.querySelector('#zdtd-panel .zd-update-bar')).display === 'none', null, { timeout: 5000 });
   const ignoredSaved = await up.evaluate(() => chrome.storage.local.get('zdtd_update_ignored').then((r) => r.zdtd_update_ignored));
   check(ignoredSaved === '9.9.9', `点击「忽略」后隐藏提示条并持久化忽略版本 (${ignoredSaved})`);
+
+  // [11] 筛选规则恢复默认 + JSON 导出与导入
+  console.log('\n[11] 筛选规则恢复默认 + JSON 导出与导入');
+  await mp.click('#zdtd-panel .zd-tab[data-tab="filters"]');
+  await mp.click('#zdtd-panel .zd-rules-reset');
+  const defExcCom = await mp.inputValue('#zdtd-panel .zd-exc-com');
+  const defScales = await mp.$$eval('#zdtd-panel .zd-scale:checked', (els) => els.map((e) => e.value));
+  check(
+    defExcCom === '外企德科,科锐国际,万宝盛华,勇冠睿智,南京朗钧企业管理,神州锐达数字能源,某' &&
+    await mp.inputValue('#zdtd-panel .zd-exc') === '实习' &&
+    await mp.inputValue('#zdtd-panel .zd-sal-min') === '8' &&
+    await mp.inputValue('#zdtd-panel .zd-max') === '300' &&
+    defScales.length === 5 && !defScales.includes('10000人以上'),
+    '恢复默认规则后全部默认项（公司黑名单/薪资8K/规模5项/最多300）完全匹配'
+  );
+
+  const [rulesDl] = await Promise.all([mp.waitForEvent('download'), mp.click('#zdtd-panel .zd-rules-export')]);
+  const exportedJson = JSON.parse(fs.readFileSync(await rulesDl.path(), 'utf8'));
+  check(
+    exportedJson.type === 'boss-activity-helper-rules' &&
+    exportedJson.rules.excludeCompanies.includes('神州锐达数字能源') &&
+    !('aiApiKey' in exportedJson.rules),
+    '导出规则 JSON 结构完整且不含 AI 密钥'
+  );
+
+  const importPath = path.join(SCRATCH, 'test-import-rules.json');
+  fs.writeFileSync(importPath, JSON.stringify({
+    type: 'boss-activity-helper-rules',
+    version: 1,
+    rules: {
+      ...exportedJson.rules,
+      minSalaryK: 16,
+      maxJobs: 88,
+      excludeCompanies: '测试导入公司A,测试导入公司B'
+    }
+  }, null, 2), 'utf8');
+  await mp.setInputFiles('#zdtd-panel .zd-rules-file', importPath);
+  await mp.waitForFunction(() => /已导入/.test(document.querySelector('#zdtd-panel .zd-rules-msg')?.textContent || ''), null, { timeout: 5000 });
+  check(
+    await mp.inputValue('#zdtd-panel .zd-sal-min') === '16' &&
+    await mp.inputValue('#zdtd-panel .zd-max') === '88' &&
+    await mp.inputValue('#zdtd-panel .zd-exc-com') === '测试导入公司A,测试导入公司B',
+    '导入规则 JSON 后筛选表单实时生效并持久化'
+  );
 
   console.log('\n页面 JS 错误：', consoleErrors.length ? consoleErrors : '无');
   check(consoleErrors.length === 0, '无页面脚本异常');

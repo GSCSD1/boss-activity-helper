@@ -7,6 +7,7 @@
     DEFAULT_PROFILE_SETTINGS, UNKNOWN_RANK,
     parseActiveRank, createProfile, normalizeStore, todayKey,
     renderTemplate, parseAiMatchResponse, cleanGreetingText,
+    extractRuleSettings, exportRulesPayload, parseImportedRules,
     extAlive, onExtInvalidated, storageGet, storageSet, storageRemove
   } = window.ZD;
   const { evaluateBasic, evaluateDetail, needsJdText } = window.ZDFilters;
@@ -1166,6 +1167,39 @@
       },
       async onIgnoreUpdate(version) {
         await callBackground('zdtd-ignore-update', { version });
+      },
+      onExportRules() {
+        settings = ui.readSettings(settings);
+        const active = profiles.find((p) => p.id === activeProfileId);
+        const payload = exportRulesPayload(settings, active && active.name);
+        const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = `boss-rules-${todayKey()}.json`;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+        ui.setRulesMsg(`已导出当前方案规则（${a.download}）`, true);
+        addLog('pass', '规则', `已导出筛选规则：${a.download}`);
+      },
+      async onImportRules(rawText, fileName) {
+        const res = parseImportedRules(rawText);
+        if (!res.ok) {
+          ui.setRulesMsg(`导入失败：${res.error}`, false);
+          addLog('warn', '规则', `导入筛选规则失败：${res.error}`);
+          return;
+        }
+        settings = { ...ui.readSettings(settings), ...res.rules };
+        await saveStore();
+        ui.applySettings(settings, true);
+        ui.setRulesMsg(`已导入 ${res.count} 项筛选规则${fileName ? `（${fileName}）` : ''}并自动保存`, true);
+        addLog('pass', '规则', `已从${fileName ? `「${fileName}」` : '文件'}导入 ${res.count} 项筛选规则`);
+      },
+      async onResetRules() {
+        settings = { ...ui.readSettings(settings), ...extractRuleSettings(DEFAULT_PROFILE_SETTINGS) };
+        await saveStore();
+        ui.applySettings(settings, true);
+        ui.setRulesMsg('已恢复为默认筛选规则并保存', true);
+        addLog('pass', '规则', '已将当前方案筛选规则恢复为默认值');
       }
     });
 
