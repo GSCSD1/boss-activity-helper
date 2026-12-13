@@ -184,6 +184,11 @@
       .filter(Boolean);
   }
 
+  /** 是否为日薪 / 时薪 / 周薪 / 次结等非月薪岗位 */
+  function isNonMonthlySalary(desc) {
+    return /元\s*\/\s*(天|日|时|小时|周|次)|日结|时薪|按天|按小时/.test(String(desc || ''));
+  }
+
   /** 解析薪资，返回 {min,max}（单位 K/月）。日薪/时薪/面议返回 null */
   function parseSalary(desc) {
     if (!desc) return null;
@@ -399,7 +404,7 @@
     AI_PRESETS, DEFAULT_GREETING_PROMPT, DEFAULT_MATCH_PROMPT,
     DEFAULT_SETTINGS: DEFAULT_PROFILE_SETTINGS, DEFAULT_PROFILE_SETTINGS,
     createProfile, normalizeStore, todayKey,
-    splitWords, parseSalary, renderTemplate, parseAiMatchResponse, cleanGreetingText,
+    splitWords, parseSalary, isNonMonthlySalary, renderTemplate, parseAiMatchResponse, cleanGreetingText,
     icon, compareSemver, RULE_KEYS, extractRuleSettings, exportRulesPayload, parseImportedRules,
     extAlive, onExtInvalidated, storageGet, storageSet, storageRemove
   };

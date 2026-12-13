@@ -1,6 +1,6 @@
 // 筛选核心引擎（纯函数，支持模糊 / 精确 / 正则匹配、外包内置库、JD 扫描、去重与活跃度判定）
 (function (global) {
-  const { UNKNOWN_RANK, OUTSOURCE_COMPANIES, parseSalary, splitWords } = global.ZD;
+  const { UNKNOWN_RANK, OUTSOURCE_COMPANIES, parseSalary, isNonMonthlySalary, splitWords } = global.ZD;
 
   const HUNTER_COMPANY_RE = /猎头|人力资源|劳务|外包|派遣|人才服务|人才市场/;
   const HUNTER_TITLE_RE = /猎头|寻访|招聘顾问|talent\s*partner/i;
@@ -129,6 +129,9 @@
     }
 
     if (s.minSalaryK > 0 || s.maxSalaryK > 0) {
+      if (isNonMonthlySalary(job.salary)) {
+        return { pass: false, category: '薪资不符', reason: `非月薪(${job.salary})` };
+      }
       const sal = parseSalary(job.salary);
       if (sal) {
         if (s.minSalaryK > 0 && sal.max < s.minSalaryK) {

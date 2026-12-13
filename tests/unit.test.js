@@ -116,6 +116,9 @@ test('evaluateBasic 覆盖外包库、猎头、已沟通、同公司去重、薪
   // 薪资上下限 & 属性
   assert.strictEqual(F.evaluateBasic({ ...okJob, salary: '8-12K' }, base, runCtx).category, '薪资不符');
   assert.strictEqual(F.evaluateBasic({ ...okJob, salary: '35-50K' }, base, runCtx).category, '薪资不符');
+  assert.strictEqual(F.evaluateBasic({ ...okJob, salary: '200-400元/天' }, base, runCtx).category, '薪资不符');
+  assert.strictEqual(F.evaluateBasic({ ...okJob, salary: '50-80元/时' }, base, runCtx).category, '薪资不符');
+  assert.strictEqual(F.evaluateBasic({ ...okJob, salary: '200-400元/天' }, { ...base, minSalaryK: 0, maxSalaryK: 0 }, runCtx).pass, true);
   assert.strictEqual(F.evaluateBasic({ ...okJob, scale: '0-20人' }, base, runCtx).category, '规模不符');
   assert.strictEqual(F.evaluateBasic({ ...okJob, exp: '1-3年' }, base, runCtx).category, '经验不符');
   assert.strictEqual(F.evaluateBasic({ ...okJob, degree: '大专' }, base, runCtx).category, '学历不符');

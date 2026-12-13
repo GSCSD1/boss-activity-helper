@@ -245,7 +245,9 @@ try {
   await page.goto('https://www.zhipin.com/web/geek/jobs?query=%E5%89%8D%E7%AB%AF&city=101010100');
   await page.waitForSelector('#zdtd-panel', { timeout: 10000 });
   const panelBox = await page.locator('#zdtd-panel').boundingBox();
-  check(panelBox && panelBox.width > 950, `横向卡片工作台注入成功 (width=${panelBox && Math.round(panelBox.width)})`);
+  const panelPos = await page.locator('#zdtd-panel').evaluate((el) => getComputedStyle(el).position);
+  check(panelBox && panelBox.width > 950 && panelPos === 'relative' && panelBox.height < 230,
+    `方案 A 内嵌紧凑工具条注入成功 (pos=${panelPos}, w=${panelBox && Math.round(panelBox.width)}, h=${panelBox && Math.round(panelBox.height)})`);
   const brandImgOk = await page.locator('#zdtd-panel .zd-brand-img').evaluate((img) => img.complete && img.naturalWidth > 0);
   check(brandImgOk, '品牌图标真实素材加载成功');
 
@@ -337,6 +339,8 @@ try {
     els.map((a) => a.getAttribute('href').match(/job_detail\/([^.]+)\.html/)[1]).sort());
   check(JSON.stringify(aiIds) === JSON.stringify(['j1', 'j4']), `AI 匹配筛选筛除低分岗位(j2)，保留 ${aiIds.join(',')}`);
   check(await page.locator('#zdtd-panel .zd-ai-pill').first().textContent() === 'AI 88分', '卡片展示 AI 评分徽标');
+  await page.click('#zdtd-panel .zd-toggle-results');
+  await page.waitForTimeout(250);
   await page.screenshot({ path: `${SCRATCH}/v3-dashboard.png` });
 
   // 单条生成 AI 招呼语并带入聊天页

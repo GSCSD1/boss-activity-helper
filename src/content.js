@@ -926,7 +926,12 @@
   let decoTimer = null;
   function scheduleDecorate() {
     clearTimeout(decoTimer);
-    decoTimer = setTimeout(() => { scanDom(); decorateAll(); updateStats(); }, 300);
+    decoTimer = setTimeout(() => {
+      if (ui && ui.ensureMounted) ui.ensureMounted();
+      scanDom();
+      decorateAll();
+      updateStats();
+    }, 300);
   }
 
   function decorateAll() {
@@ -959,6 +964,8 @@
       }
       if (badge.textContent !== text) badge.textContent = text;
       if (badge.dataset.state !== job.status) badge.dataset.state = job.status;
+      const tier = job.activeRank != null && job.activeRank <= 2 ? 't0' : (job.activeRank === 3 ? 't3' : 't4');
+      if (badge.dataset.tier !== tier) badge.dataset.tier = tier;
     });
   }
 

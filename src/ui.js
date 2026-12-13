@@ -207,14 +207,19 @@
             <div class="zd-progress-wrap">
               <div class="zd-progress-head">
                 <span class="zd-status">就绪：设定条件后点击「开始筛选」，将逐一核验 HR 活跃度</span>
-                <span class="zd-res-badge">符合 <strong class="zd-res-cnt">0 个</strong></span>
+                <div class="zd-progress-right">
+                  <span class="zd-res-badge">符合 <strong class="zd-res-cnt">0 个</strong></span>
+                  <button type="button" class="zd-mini-reset zd-toggle-results" title="展开或收起插件结果卡片（默认直接复用下方 BOSS 原生列表）">展开卡片</button>
+                </div>
               </div>
               <div class="zd-progress-bar"><div class="zd-progress-fill"></div></div>
             </div>
           </div>
 
-          <!-- 横向多列职位卡片网格 -->
-          <div class="zd-results"></div>
+          <!-- 可折叠横向多列职位卡片网格（默认收起，直接浏览下方 BOSS 原生列表与详情） -->
+          <div class="zd-results-wrap is-collapsed">
+            <div class="zd-results"></div>
+          </div>
         </div>
 
         <!-- TAB 2: 筛选规则（横向 Bento 卡片网格） -->
@@ -560,12 +565,31 @@
       });
     }
 
-    document.body.appendChild(panel);
+    function mountPanelInFlow() {
+      const afterSelectors = ['.job-search-wrapper', '.search-condition-wrapper', '.filter-box'];
+      for (const sel of afterSelectors) {
+        const anchor = document.querySelector(sel);
+        if (anchor && anchor.parentNode && anchor !== panel) {
+          if (anchor.nextElementSibling !== panel) anchor.insertAdjacentElement('afterend', panel);
+          return;
+        }
+      }
+      const beforeSelectors = ['.page-jobs-main', '.search-job-result', '.job-list-container', '.rec-job-list', '.job-list-box'];
+      for (const sel of beforeSelectors) {
+        const anchor = document.querySelector(sel);
+        if (anchor && anchor.parentNode && anchor !== panel) {
+          if (anchor.previousElementSibling !== panel) anchor.parentNode.insertBefore(panel, anchor);
+          return;
+        }
+      }
+      if (!panel.parentNode) document.body.prepend(panel);
+    }
+    mountPanelInFlow();
 
     const $ = (s) => panel.querySelector(s);
     const $$ = (s) => [...panel.querySelectorAll(s)];
 
-    // -------------------------------------------------------- 折叠 / 拖拽
+    // -------------------------------------------------------- 折叠 / 结果卡片展开切换
     function setCollapsed(v, persist) {
       panel.classList.toggle('zd-collapsed', !!v);
       pill.classList.toggle('zd-show', !!v);
@@ -574,30 +598,15 @@
     $('.zd-min').onclick = () => setCollapsed(true, true);
     pill.onclick = () => setCollapsed(false, true);
 
-    (function setupDrag() {
-      const head = $('.zd-head-top');
-      let dragging = false, sx = 0, sy = 0, origLeft = 0, origTop = 62;
-      head.addEventListener('mousedown', (e) => {
-        if (e.target.closest('button, select, input')) return;
-        dragging = true;
-        sx = e.clientX; sy = e.clientY;
-        const rect = panel.getBoundingClientRect();
-        origLeft = rect.left;
-        origTop = rect.top;
-        panel.style.transform = 'none';
-        panel.style.left = origLeft + 'px';
-        panel.style.top = origTop + 'px';
-        e.preventDefault();
-      });
-      window.addEventListener('mousemove', (e) => {
-        if (!dragging) return;
-        const nl = Math.max(8, Math.min(window.innerWidth - 240, origLeft + (e.clientX - sx)));
-        const nt = Math.max(8, Math.min(window.innerHeight - 80, origTop + (e.clientY - sy)));
-        panel.style.left = nl + 'px';
-        panel.style.top = nt + 'px';
-      });
-      window.addEventListener('mouseup', () => { dragging = false; });
-    })();
+    let resultsExpanded = false;
+    function setResultsExpanded(exp) {
+      resultsExpanded = !!exp;
+      const wrap = $('.zd-results-wrap');
+      const btn = $('.zd-toggle-results');
+      if (wrap) wrap.classList.toggle('is-collapsed', !resultsExpanded);
+      if (btn) btn.textContent = resultsExpanded ? '收起卡片' : '展开卡片';
+    }
+    $('.zd-toggle-results').onclick = () => setResultsExpanded(!resultsExpanded);
 
     // -------------------------------------------------------- Tab 切换
     function switchTab(name) {
@@ -1124,7 +1133,8 @@
 
     return {
       panel, pill, $,
-      setCollapsed, switchTab, ensureCityOption,
+      ensureMounted: mountPanelInFlow,
+      setCollapsed, setResultsExpanded, switchTab, ensureCityOption,
       renderProfiles, applySettings, readSettings,
       renderStats, setStatus, setAiTestMsg, setRulesMsg, renderRunButton, renderUpdateInfo, setUpdateChecking,
       renderResults, renderBreakdown, renderLogs, openGreetingDrawer,
