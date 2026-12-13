@@ -573,19 +573,20 @@
     slot.appendChild(panel);
 
     function mountPanelInFlow() {
-      const afterSelectors = ['.job-search-wrapper', '.search-condition-wrapper', '.filter-box'];
-      for (const sel of afterSelectors) {
-        const anchor = document.querySelector(sel);
-        if (anchor && anchor.parentNode && anchor !== slot && !slot.contains(anchor)) {
-          if (anchor.nextElementSibling !== slot) anchor.insertAdjacentElement('afterend', slot);
-          return;
-        }
-      }
+      // 优先插在 BOSS 主职位区域正上方（确保位于 BOSS 顶部搜索栏 + 筛选条整体容器之外，不拆散原页顶栏）
       const beforeSelectors = ['.page-jobs-main', '.search-job-result', '.job-list-container', '.rec-job-list', '.job-list-box'];
       for (const sel of beforeSelectors) {
         const anchor = document.querySelector(sel);
         if (anchor && anchor.parentNode && anchor !== slot && !slot.contains(anchor)) {
           if (anchor.previousElementSibling !== slot) anchor.parentNode.insertBefore(slot, anchor);
+          return;
+        }
+      }
+      const afterSelectors = ['.search-condition-wrapper', '.condition-wrap', '.filter-box'];
+      for (const sel of afterSelectors) {
+        const anchor = document.querySelector(sel);
+        if (anchor && anchor.parentNode && anchor !== slot && !slot.contains(anchor)) {
+          if (anchor.nextElementSibling !== slot) anchor.insertAdjacentElement('afterend', slot);
           return;
         }
       }
@@ -603,11 +604,8 @@
 
     function measureBossStickyTop() {
       let maxBottom = 0;
-      const sels = '#header, .header-wrap, .geek-header, .job-search-wrapper, .search-condition-wrapper, .condition-wrap, .filter-box, .fixed-header';
-      const nodes = new Set(document.querySelectorAll(sels));
-      if (document.body) {
-        for (const el of document.body.children) nodes.add(el);
-      }
+      const sels = 'body > *, #wrap > *, #wrap > * > *, #main > *, #main > * > *, header, #header, [class*="header"], [class*="search"], [class*="condition"], [class*="filter"], [class*="fixed"], [class*="sticky"]';
+      const nodes = document.querySelectorAll(sels);
       const minW = Math.max(360, window.innerWidth * 0.45);
       for (const el of nodes) {
         if (!el || el === slot || el === panel || el === pill) continue;
@@ -617,7 +615,7 @@
         if (st.position !== 'fixed' && st.position !== 'sticky') continue;
         if (st.display === 'none' || st.visibility === 'hidden' || st.opacity === '0') continue;
         const r = el.getBoundingClientRect();
-        if (r.width >= minW && r.height >= 24 && r.height <= 180 && r.top >= -10 && r.top <= 120 && r.bottom > 10 && r.bottom <= 200) {
+        if (r.width >= minW && r.height >= 24 && r.height <= 220 && r.top >= -20 && r.top <= 160 && r.bottom > 10 && r.bottom <= 240) {
           if (r.bottom > maxBottom) maxBottom = r.bottom;
         }
       }

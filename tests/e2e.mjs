@@ -396,8 +396,13 @@ try {
   await page.click('#zdtd-pill');
   check(await page.locator('#zdtd-panel').isVisible(), '点击底部栏重新展开工作台');
 
-  // 向下滚动超过工作台时，工作台自动紧凑吸顶跟随（绝不消失）
+  // 向下滚动超过工作台时，工作台自动紧贴 BOSS 固定顶栏下方吸顶跟随（不遮挡原搜索栏）
   await page.evaluate(() => {
+    const mockHdr = document.createElement('div');
+    mockHdr.id = 'mock-boss-fixed-hdr';
+    mockHdr.className = 'job-search-wrapper';
+    mockHdr.style.cssText = 'position:fixed;top:0;left:0;right:0;height:96px;z-index:100;background:#1e293b;';
+    document.body.prepend(mockHdr);
     document.body.style.minHeight = '3000px';
     window.scrollTo(0, 900);
     window.dispatchEvent(new Event('scroll'));
@@ -408,9 +413,10 @@ try {
   }, null, { timeout: 5000 });
   const stuckBox = await page.locator('#zdtd-panel').boundingBox();
   const stuckPos = await page.locator('#zdtd-panel').evaluate((el) => getComputedStyle(el).position);
-  check(stuckPos === 'fixed' && !!stuckBox && stuckBox.y >= 0 && stuckBox.y < 180 && stuckBox.height < 220,
-    `向下滚动时工作台自动紧凑吸顶保持可见 (pos=${stuckPos}, y=${stuckBox && Math.round(stuckBox.y)}, h=${stuckBox && Math.round(stuckBox.height)})`);
+  check(stuckPos === 'fixed' && !!stuckBox && stuckBox.y >= 96 && stuckBox.y <= 116 && stuckBox.height < 220,
+    `向下滚动时工作台自动避让 BOSS 固定顶栏吸顶可见 (pos=${stuckPos}, y=${stuckBox && Math.round(stuckBox.y)}, h=${stuckBox && Math.round(stuckBox.height)})`);
   await page.evaluate(() => {
+    document.getElementById('mock-boss-fixed-hdr')?.remove();
     window.scrollTo(0, 0);
     window.dispatchEvent(new Event('scroll'));
     document.body.style.minHeight = '';
