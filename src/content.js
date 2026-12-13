@@ -36,6 +36,9 @@
   let stopFlag = false;
   let checkedCount = 0;
   let apiHasMore = null;
+  let lastListApiUrl = '';
+  let lastApiPage = 0;
+  let hasScreenedCurrentSearch = false;
   let lastSearchKey = currentSearchKey();
 
   const logs = [];
@@ -90,6 +93,9 @@
     lastSearchKey = key;
     jobs.clear();
     apiHasMore = null;
+    lastListApiUrl = '';
+    lastApiPage = 0;
+    hasScreenedCurrentSearch = false;
     if (ui) {
       const sp = new URLSearchParams(location.search);
       const q = sp.get('query');
@@ -271,8 +277,18 @@
       syncUrlSearchIfChanged();
       const isSearchPage = new URLSearchParams(location.search).has('query');
       const isRecommendApi = typeof e.data.url === 'string' && /\/pc\/recommend\/job\/list/.test(e.data.url);
-      if (typeof e.data.hasMore === 'boolean' && !(isSearchPage && isRecommendApi)) {
-        apiHasMore = e.data.hasMore;
+      if (!(isSearchPage && isRecommendApi)) {
+        if (typeof e.data.hasMore === 'boolean') apiHasMore = e.data.hasMore;
+        if (typeof e.data.url === 'string' && e.data.url) {
+          try {
+            const u = new URL(e.data.url, location.origin);
+            if (/^\/wapi\/zpgeek\//.test(u.pathname)) {
+              lastListApiUrl = u.pathname + u.search;
+              const p = Number(u.searchParams.get('page')) || 1;
+              if (p > lastApiPage) lastApiPage = p;
+            }
+          } catch (err) { /* ignore */ }
+        }
       }
       e.data.list.forEach((it) => upsertJob(fromApiItem(it)));
       scheduleDecorate();
@@ -945,6 +961,47 @@
     return { requested: !d.cached, applied };
   }
 
+  async function fetchNextListPageViaApi() {
+    if (!lastListApiUrl || apiHasMore === false) return false;
+    const before = jobs.size;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (stopFlag || apiHasMore === false) return jobs.size > before;
+      const nextPage = (lastApiPage || 1) + 1;
+      let nextUrl = '';
+      try {
+        const u = new URL(lastListApiUrl, location.origin);
+        u.searchParams.set('page', String(nextPage));
+        nextUrl = u.pathname + u.search;
+      } catch (e) {
+        return false;
+      }
+      if (attempt > 0 || before > 0) {
+        await sleep(rand(600, 1100));
+        if (stopFlag) return jobs.size > before;
+      }
+      const json = await bossRequest(nextUrl);
+      if (!json || json.code !== 0 || !json.zpData) return jobs.size > before;
+      lastApiPage = nextPage;
+      const list = json.zpData.jobList || json.zpData.list;
+      if (typeof json.zpData.hasMore === 'boolean') apiHasMore = json.zpData.hasMore;
+      if (!Array.isArray(list) || !list.length) {
+        apiHasMore = false;
+        return jobs.size > before;
+      }
+      const prevN = jobs.size;
+      list.forEach((it) => upsertJob(fromApiItem(it)));
+      const added = jobs.size - prevN;
+      updateStats();
+      if (added > 0) {
+        addLog('pass', '翻页', `接口加载第 ${nextPage} 页，新增 ${added} 个职位（累计 ${jobs.size} 个）`);
+        return true;
+      }
+      if (apiHasMore === false) return false;
+      await sleep(350);
+    }
+    return jobs.size > before;
+  }
+
   async function loadMore() {
     scanBossQuotaModal();
     const before = jobs.size;
@@ -960,50 +1017,61 @@
       return false;
     }
 
-    // 临时恢复被 hideUnmatched 隐藏的卡片占位，防止左侧列表高度塌缩为 0 导致 BOSS 无限滚动无法触发
+    // 先尝试触发 BOSS 原生无限滚动（临时恢复被 hideUnmatched 隐藏的卡片占位，动态查找所有真实滚动祖先容器）
     document.documentElement.classList.add('zd-loading-more');
     const triggerScrollLoad = async () => {
-      const scrollers = [
+      const cards = [...document.querySelectorAll('.job-card-box, .job-card-wrapper')].filter((c) => !c.closest('#zdtd-panel'));
+      const lastCard = cards.length ? cards[cards.length - 1] : null;
+      const scrollerSet = new Set([
         document.scrollingElement,
         ...document.querySelectorAll('.job-list-container, .rec-job-list, .job-list-box, .search-job-result, .page-jobs-main')
-      ].filter(Boolean);
+      ].filter(Boolean));
+      for (let p = lastCard && lastCard.parentElement; p && p !== document.documentElement; p = p.parentElement) {
+        if (p.scrollHeight > p.clientHeight + 20) scrollerSet.add(p);
+      }
+      const scrollers = [...scrollerSet];
       scrollers.forEach((el) => {
         if (el.scrollHeight > el.clientHeight) {
           el.scrollTop = Math.max(0, el.scrollHeight - el.clientHeight - 260);
         }
       });
-      await sleep(120);
+      await sleep(100);
       scrollers.forEach((el) => {
         el.scrollTop = el.scrollHeight;
         el.dispatchEvent(new Event('scroll', { bubbles: true }));
       });
-      window.scrollTo(0, document.body.scrollHeight);
+      window.scrollTo(0, document.documentElement.scrollHeight);
       window.dispatchEvent(new Event('scroll'));
-      const cards = document.querySelectorAll('.job-card-box, .job-card-wrapper');
-      const lastCard = cards.length ? cards[cards.length - 1] : null;
-      if (lastCard && !lastCard.closest('#zdtd-panel')) {
+      if (lastCard) {
         try { lastCard.scrollIntoView({ block: 'end' }); } catch (e) { /* ignore */ }
       }
     };
 
     try {
       await triggerScrollLoad();
-      for (let i = 0; i < 16; i++) {
+      for (let i = 0; i < 6; i++) {
         if (stopFlag) return false;
-        await sleep(450);
+        await sleep(380);
         scanDom();
         if (jobs.size > before) return true;
-        if (i === 4 || i === 9) await triggerScrollLoad();
+        if (i === 2) await triggerScrollLoad();
       }
-      return false;
     } finally {
       document.documentElement.classList.remove('zd-loading-more');
     }
+
+    // 若 BOSS 原生 DOM 无限滚动未触发（例如前几页全部被隐藏或滚动监听未响应），直接用同源列表接口翻下一页
+    if (!stopFlag && lastListApiUrl && apiHasMore !== false) {
+      ui.setStatus(`自动翻页（接口加载第 ${(lastApiPage || 1) + 1} 页）…`);
+      return await fetchNextListPageViaApi();
+    }
+    return false;
   }
 
   async function run() {
     if (running) return;
     running = true;
+    hasScreenedCurrentSearch = true;
     stopFlag = false;
     checkedCount = 0;
     breakdown = {};
@@ -1074,8 +1142,8 @@
         addLog('warn', '停止', runCtx.stopReason);
       } else {
         const finalMsg = stopFlag
-          ? `已停止（已查 ${checkedCount} 个，符合 ${passN} 个）`
-          : `完成：检查 ${checkedCount} 个，符合 ${passN} 个`;
+          ? `已停止（采集 ${jobs.size} 个，查详情 ${checkedCount} 个，符合 ${passN} 个）`
+          : `完成：采集 ${jobs.size} 个，查详情 ${checkedCount} 个，符合 ${passN} 个`;
         ui.setStatus(finalMsg);
         addLog('pass', '完成', finalMsg);
       }
@@ -1174,6 +1242,38 @@
   }
 
   // ---------------------------------------------------------------- 页面卡片标记
+  /** 筛选结束后若用户继续手动滚动加载了新卡片，零请求本地预筛 Stage1 与缓存活跃度，避免不符合规则的卡片裸露显示 */
+  function quickFilterLatePendingJobs() {
+    if (running || !hasScreenedCurrentSearch || !settings.hideUnmatched) return;
+    const runCtx = { seenCompanies: new Set(), appliedIds: new Set(Object.keys(appliedMap)) };
+    jobs.forEach((j) => {
+      if (j.status === 'pass' && j.company) runCtx.seenCompanies.add(j.company.toLowerCase());
+    });
+    for (const job of jobs.values()) {
+      if (job.status !== 'pending') continue;
+      const r1 = evaluateBasic(job, settings, runCtx);
+      if (!r1.pass) {
+        job.status = 'fail';
+        job.reason = r1.reason;
+        continue;
+      }
+      const c = cache[job.id];
+      const fresh = c && Date.now() - c.t < (c.text ? CACHE_TTL : UNKNOWN_TTL);
+      if (fresh && c.text) {
+        const cachedContacted = !!(c.contactedBy ? c.contactedBy[accountKey] : (accountKey === 'default' && c.contacted));
+        if (cachedContacted) job.contacted = true;
+        job.activeText = c.text;
+        job.activeRank = parseActiveRank(c.text);
+        if (c.jd && !job.jd) job.jd = c.jd;
+        const r2 = evaluateDetail(job, settings);
+        if (!r2.pass) {
+          job.status = 'fail';
+          job.reason = r2.reason;
+        }
+      }
+    }
+  }
+
   let decoTimer = null;
   function scheduleDecorate() {
     clearTimeout(decoTimer);
@@ -1181,6 +1281,7 @@
       if (ui && ui.ensureMounted) ui.ensureMounted();
       syncDetectedAccount();
       scanDom();
+      quickFilterLatePendingJobs();
       decorateAll();
       updateStats();
     }, 300);
