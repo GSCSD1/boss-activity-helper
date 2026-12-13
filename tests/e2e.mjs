@@ -664,6 +664,26 @@ try {
   await mp.waitForFunction(() => /账号乙/.test(document.querySelector('#zdtd-panel .zd-acc-badge')?.textContent || ''), null, { timeout: 5000 });
   check(true, '切换至「账号乙」后自动切换账号标签并隔离存储');
 
+  // [13] 展示页面一键拉黑公司（自动写入公司黑名单并即时移除卡片）
+  console.log('\n[13] 展示页面一键拉黑公司');
+  await mp.click('#zdtd-panel .zd-tab[data-tab="filters"]');
+  await mp.click('#zdtd-panel .zd-rules-reset');
+  await mp.click('#zdtd-panel .zd-tab[data-tab="dashboard"]');
+  await mp.click('#zdtd-panel .zd-mode-seg input[value="filter"]', { force: true });
+  await mp.click('#zdtd-panel .zd-start');
+  await mp.waitForFunction(() => /开始筛选/.test(document.querySelector('#zdtd-panel .zd-start')?.textContent || ''), null, { timeout: 25000 });
+  if (await mp.locator('#zdtd-panel .zd-results-wrap.is-collapsed').count()) {
+    await mp.click('#zdtd-panel .zd-toggle-results');
+  }
+  const beforeBlockCnt = await mp.locator('#zdtd-panel .zd-item').count();
+  const firstCompany = (await mp.locator('#zdtd-panel .zd-item .zd-co-name').first().textContent() || '').trim();
+  await mp.locator('#zdtd-panel .zd-item button[data-act="block"]').first().click();
+  await mp.waitForFunction((c) => (document.querySelector('#zdtd-panel .zd-exc-com')?.value || '').includes(c), firstCompany, { timeout: 5000 });
+  const afterBlockCnt = await mp.locator('#zdtd-panel .zd-item').count();
+  const excComAfter = await mp.inputValue('#zdtd-panel .zd-exc-com');
+  check(beforeBlockCnt > 0 && afterBlockCnt < beforeBlockCnt, `点击「拉黑」后立即移除「${firstCompany}」相关卡片 (${beforeBlockCnt} -> ${afterBlockCnt})`);
+  check(excComAfter.includes(firstCompany), `已自动将「${firstCompany}」写入公司名黑名单并持久化`);
+
   console.log('\n页面 JS 错误：', consoleErrors.length ? consoleErrors : '无');
   check(consoleErrors.length === 0, '无页面脚本异常');
 } catch (e) {

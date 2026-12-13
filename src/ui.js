@@ -990,6 +990,7 @@
       const id = btn.dataset.id;
       if (btn.dataset.act === 'greet') callbacks.onJobGreeting(id);
       if (btn.dataset.act === 'apply') callbacks.onJobApply(id);
+      if (btn.dataset.act === 'block') callbacks.onJobBlock && callbacks.onJobBlock(id);
     });
 
     let drawerJobId = null;
@@ -1114,6 +1115,7 @@
         <div class="zd-item-ops">
           <a class="zd-mini-link" href="${esc(jobUrlFn(j))}" target="_blank" rel="noopener">${icon('external', 12)}<span>详情</span></a>
           <button type="button" class="zd-mini-btn" data-act="greet" data-id="${esc(j.id)}">${icon('sparkles', 12)}<span>招呼语</span></button>
+          <button type="button" class="zd-mini-btn zd-mini-block" data-act="block" data-id="${esc(j.id)}" title="拉黑该公司（加入公司名黑名单，后续不再展示）">${icon('ban', 12)}<span>拉黑</span></button>
           <button type="button" class="zd-mini-btn zd-mini-apply" data-act="apply" data-id="${esc(j.id)}"${j.applied ? ' disabled' : ''}>${icon('send', 12)}<span class="zd-apply-lbl">${j.applied ? '已打招呼' : '打招呼'}</span></button>
         </div>`;
       attachAvatarErrorHandlers(el);

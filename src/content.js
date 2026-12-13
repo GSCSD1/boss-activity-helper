@@ -4,7 +4,7 @@
   window.__zdtdContent = true;
 
   const {
-    DEFAULT_PROFILE_SETTINGS, UNKNOWN_RANK,
+    DEFAULT_PROFILE_SETTINGS, UNKNOWN_RANK, splitWords,
     parseActiveRank, createProfile, normalizeStore, todayKey,
     renderTemplate, parseAiMatchResponse, cleanGreetingText,
     extractRuleSettings, exportRulesPayload, parseImportedRules,
@@ -269,7 +269,11 @@
     if (e.source !== window || !e.data || e.data.source !== 'zdtd-hook') return;
     if (e.data.type === 'joblist') {
       syncUrlSearchIfChanged();
-      if (typeof e.data.hasMore === 'boolean') apiHasMore = e.data.hasMore;
+      const isSearchPage = new URLSearchParams(location.search).has('query');
+      const isRecommendApi = typeof e.data.url === 'string' && /\/pc\/recommend\/job\/list/.test(e.data.url);
+      if (typeof e.data.hasMore === 'boolean' && !(isSearchPage && isRecommendApi)) {
+        apiHasMore = e.data.hasMore;
+      }
       e.data.list.forEach((it) => upsertJob(fromApiItem(it)));
       scheduleDecorate();
       updateStats();
@@ -1380,6 +1384,43 @@
         }
         decorateAll();
         refreshAllViews();
+      },
+      async onJobBlock(id) {
+        const job = jobs.get(id);
+        if (!job) return;
+        const company = String(job.company || '').trim();
+        if (!company) {
+          ui.setStatus('该职位缺少公司名称，无法拉黑', true);
+          return;
+        }
+        settings = ui.readSettings(settings);
+        const existing = splitWords(settings.excludeCompanies);
+        const low = company.toLowerCase();
+        if (!existing.some((x) => x.toLowerCase() === low)) {
+          existing.push(company);
+          settings.excludeCompanies = existing.join(',');
+          const inp = ui.$('.zd-exc-com');
+          if (inp) inp.value = settings.excludeCompanies;
+          await saveStore();
+        }
+        if (running) {
+          jobs.forEach((j) => {
+            const jc = String(j.company || '').trim().toLowerCase();
+            if (jc && (jc === low || (settings.matchMode !== 'exact' && jc.includes(low)))) {
+              if (j.status !== 'fail') {
+                j.status = 'fail';
+                j.reason = `排除公司「${company}」`;
+                incBreakdown('排除公司');
+              }
+            }
+          });
+          decorateAll();
+          refreshAllViews();
+        } else {
+          reevaluateCheckedJobs();
+        }
+        ui.setStatus(`已拉黑公司「${company}」，并加入公司名黑名单`);
+        addLog('fail', '拉黑公司', `已将「${company}」加入公司名黑名单，后续不再展示`);
       },
       onClearLogs() {
         logs.length = 0;
