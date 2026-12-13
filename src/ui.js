@@ -568,43 +568,104 @@
       });
     }
 
+    const slot = document.createElement('div');
+    slot.id = 'zdtd-slot';
+    slot.appendChild(panel);
+
     function mountPanelInFlow() {
       const afterSelectors = ['.job-search-wrapper', '.search-condition-wrapper', '.filter-box'];
       for (const sel of afterSelectors) {
         const anchor = document.querySelector(sel);
-        if (anchor && anchor.parentNode && anchor !== panel) {
-          if (anchor.nextElementSibling !== panel) anchor.insertAdjacentElement('afterend', panel);
+        if (anchor && anchor.parentNode && anchor !== slot && !slot.contains(anchor)) {
+          if (anchor.nextElementSibling !== slot) anchor.insertAdjacentElement('afterend', slot);
           return;
         }
       }
       const beforeSelectors = ['.page-jobs-main', '.search-job-result', '.job-list-container', '.rec-job-list', '.job-list-box'];
       for (const sel of beforeSelectors) {
         const anchor = document.querySelector(sel);
-        if (anchor && anchor.parentNode && anchor !== panel) {
-          if (anchor.previousElementSibling !== panel) anchor.parentNode.insertBefore(panel, anchor);
+        if (anchor && anchor.parentNode && anchor !== slot && !slot.contains(anchor)) {
+          if (anchor.previousElementSibling !== slot) anchor.parentNode.insertBefore(slot, anchor);
           return;
         }
       }
-      if (!panel.parentNode) document.body.prepend(panel);
+      if (!slot.parentNode) document.body.prepend(slot);
     }
     mountPanelInFlow();
 
     const $ = (s) => panel.querySelector(s);
     const $$ = (s) => [...panel.querySelectorAll(s)];
 
-    // -------------------------------------------------------- 折叠 / 滚动悬浮停靠 / 结果卡片展开切换
+    // -------------------------------------------------------- 折叠 / 顶部吸顶跟随 / 结果卡片展开切换
     let isCollapsed = false;
-    function syncPillVisibility() {
-      const scrolledOut = !isCollapsed && panel.isConnected && panel.getBoundingClientRect().bottom < 72;
-      const show = isCollapsed || scrolledOut;
-      pill.classList.toggle('zd-show', show);
-      const expTxt = pill.querySelector('.zd-pill-exp-txt');
-      if (expTxt) expTxt.textContent = isCollapsed ? '展开工作台' : '回到工作台';
+    let isStuck = false;
+    let stickyRaf = 0;
+
+    function measureBossStickyTop() {
+      let maxBottom = 0;
+      const sels = '#header, .header-wrap, .geek-header, .job-search-wrapper, .search-condition-wrapper, .condition-wrap, .filter-box, .fixed-header';
+      const nodes = new Set(document.querySelectorAll(sels));
+      if (document.body) {
+        for (const el of document.body.children) nodes.add(el);
+      }
+      const minW = Math.max(360, window.innerWidth * 0.45);
+      for (const el of nodes) {
+        if (!el || el === slot || el === panel || el === pill) continue;
+        if (el.closest && el.closest('#zdtd-slot, #zdtd-panel, #zdtd-pill')) continue;
+        if (el.contains && (el.contains(slot) || el.contains(panel))) continue;
+        const st = getComputedStyle(el);
+        if (st.position !== 'fixed' && st.position !== 'sticky') continue;
+        if (st.display === 'none' || st.visibility === 'hidden' || st.opacity === '0') continue;
+        const r = el.getBoundingClientRect();
+        if (r.width >= minW && r.height >= 24 && r.height <= 180 && r.top >= -10 && r.top <= 120 && r.bottom > 10 && r.bottom <= 200) {
+          if (r.bottom > maxBottom) maxBottom = r.bottom;
+        }
+      }
+      return Math.round(maxBottom) + 6;
     }
+
+    function syncStickyNow() {
+      stickyRaf = 0;
+      if (isCollapsed || !slot.isConnected) {
+        if (isStuck) {
+          isStuck = false;
+          panel.classList.remove('zd-stuck');
+          panel.style.removeProperty('--zd-sticky-top');
+          slot.style.minHeight = '';
+        }
+        pill.classList.toggle('zd-show', isCollapsed);
+        return;
+      }
+      const topOffset = measureBossStickyTop();
+      const slotTop = slot.getBoundingClientRect().top;
+      const shouldStick = slotTop <= topOffset;
+      if (shouldStick) {
+        if (!isStuck) {
+          slot.style.minHeight = `${panel.offsetHeight}px`;
+          if (resultsExpanded) setResultsExpanded(false);
+          isStuck = true;
+          panel.classList.add('zd-stuck');
+        }
+        panel.style.setProperty('--zd-sticky-top', `${topOffset}px`);
+      } else if (isStuck) {
+        isStuck = false;
+        panel.classList.remove('zd-stuck');
+        panel.style.removeProperty('--zd-sticky-top');
+        slot.style.minHeight = '';
+      }
+      pill.classList.remove('zd-show');
+    }
+
+    function scheduleStickySync() {
+      if (!stickyRaf) stickyRaf = requestAnimationFrame(syncStickyNow);
+    }
+
     function setCollapsed(v, persist) {
       isCollapsed = !!v;
       panel.classList.toggle('zd-collapsed', isCollapsed);
-      syncPillVisibility();
+      const expTxt = pill.querySelector('.zd-pill-exp-txt');
+      if (expTxt) expTxt.textContent = '展开工作台';
+      syncStickyNow();
       if (persist) storageSet({ zdtd_ui_collapsed: isCollapsed });
     }
     $('.zd-min').onclick = () => setCollapsed(true, true);
@@ -612,15 +673,10 @@
       e.stopPropagation();
       callbacks.onStartStop && callbacks.onStartStop();
     };
-    pill.onclick = () => {
-      if (isCollapsed) {
-        setCollapsed(false, true);
-      } else {
-        panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      }
-    };
-    window.addEventListener('scroll', syncPillVisibility, { passive: true });
-    window.addEventListener('resize', syncPillVisibility, { passive: true });
+    pill.onclick = () => setCollapsed(false, true);
+    window.addEventListener('scroll', scheduleStickySync, { passive: true });
+    document.addEventListener('scroll', scheduleStickySync, { passive: true, capture: true });
+    window.addEventListener('resize', scheduleStickySync, { passive: true });
 
     let resultsExpanded = false;
     function setResultsExpanded(exp) {
@@ -1173,7 +1229,13 @@
       renderProfiles, applySettings, readSettings,
       renderStats, setStatus, setAiTestMsg, setRulesMsg, renderRunButton, renderUpdateInfo, setUpdateChecking,
       renderResults, renderBreakdown, renderLogs, openGreetingDrawer,
-      destroy() { panel.remove(); pill.remove(); }
+      destroy() {
+        window.removeEventListener('scroll', scheduleStickySync);
+        document.removeEventListener('scroll', scheduleStickySync, true);
+        window.removeEventListener('resize', scheduleStickySync);
+        slot.remove();
+        pill.remove();
+      }
     };
   }
 
