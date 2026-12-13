@@ -62,6 +62,8 @@
 
     const logoSrc = assetUrl('assets/icon-48.png');
     const emptySrc = assetUrl('assets/empty-jobs.png');
+    const extVersion = (extAlive() && chrome.runtime.getManifest && chrome.runtime.getManifest().version) || '0.2.1';
+    let latestUpdateVer = '';
 
     // 收起后的底部横向悬浮控制栏（非侧边栏）
     const pill = document.createElement('button');
@@ -106,7 +108,7 @@
             </div>
             <div class="zd-brand-text">
               <span class="zd-title">Boss 活跃度工作台</span>
-              <span class="zd-ver">v0.2.1</span>
+              <button type="button" class="zd-ver zd-check-update" title="点击检查 GitHub 最新版本">v${esc(extVersion)}</button>
             </div>
           </div>
 
@@ -133,6 +135,19 @@
       <div class="zd-body">
         <!-- TAB 1: 横向概览工作台 -->
         <div class="zd-pane active" data-pane="dashboard">
+          <!-- GitHub 版本更新提示条 -->
+          <div class="zd-update-bar" style="display:none">
+            <div class="zd-upd-left">
+              <span class="zd-upd-badge">发现新版本</span>
+              <span class="zd-upd-text"></span>
+            </div>
+            <div class="zd-upd-actions">
+              <a class="zd-upd-btn primary zd-upd-zip" target="_blank" rel="noopener">下载新版 ZIP</a>
+              <a class="zd-upd-btn zd-upd-repo" target="_blank" rel="noopener">查看更新</a>
+              <button type="button" class="zd-upd-dismiss" title="忽略此版本提醒">忽略</button>
+            </div>
+          </div>
+
           <!-- 横向指令条卡片 -->
           <div class="zd-cmd-card">
             <div class="zd-cmd-search">
@@ -632,6 +647,14 @@
       callbacks.onModeVisualChange && callbacks.onModeVisualChange(workMode);
     }
 
+    $('.zd-check-update').onclick = () => {
+      callbacks.onCheckUpdate && callbacks.onCheckUpdate();
+    };
+    $('.zd-upd-dismiss').onclick = () => {
+      $('.zd-update-bar').style.display = 'none';
+      if (latestUpdateVer && callbacks.onIgnoreUpdate) callbacks.onIgnoreUpdate(latestUpdateVer);
+    };
+
     $('.zd-active-quick').addEventListener('change', () => {
       $('.zd-active').value = $('.zd-active-quick').value;
     });
@@ -1017,11 +1040,43 @@
       $('.zd-drawer-chat').disabled = !!loading;
     }
 
+    function renderUpdateInfo(info) {
+      const verBtn = $('.zd-check-update');
+      const bar = $('.zd-update-bar');
+      if (!info || !info.ok) {
+        if (verBtn) {
+          verBtn.classList.remove('has-update');
+          verBtn.textContent = `v${extVersion}`;
+        }
+        return;
+      }
+      latestUpdateVer = info.remoteVersion || '';
+      if (info.hasUpdate) {
+        verBtn.classList.add('has-update');
+        verBtn.textContent = `v${info.currentVersion} → v${info.remoteVersion}`;
+        verBtn.title = `发现新版本 v${info.remoteVersion}，点击重新检查`;
+        if (!info.ignored) {
+          const noteTip = info.notes ? ` · ${info.notes.split('\n')[0].slice(0, 48)}` : '（git 用户可双击目录内 update.bat 一键拉取后刷新插件）';
+          $('.zd-upd-text').textContent = `v${info.remoteVersion} 已发布（当前 v${info.currentVersion}）${noteTip}`;
+          $('.zd-upd-zip').href = info.zipUrl || 'https://github.com/GSCSD1/boss-activity-helper/archive/refs/heads/main.zip';
+          $('.zd-upd-repo').href = info.releaseUrl || 'https://github.com/GSCSD1/boss-activity-helper';
+          bar.style.display = 'flex';
+        } else {
+          bar.style.display = 'none';
+        }
+      } else {
+        verBtn.classList.remove('has-update');
+        verBtn.textContent = `v${info.currentVersion || extVersion}`;
+        verBtn.title = `当前已是最新 v${info.currentVersion || extVersion}，点击重新检查`;
+        bar.style.display = 'none';
+      }
+    }
+
     return {
       panel, pill, $,
       setCollapsed, switchTab, ensureCityOption,
       renderProfiles, applySettings, readSettings,
-      renderStats, setStatus, setAiTestMsg, renderRunButton,
+      renderStats, setStatus, setAiTestMsg, renderRunButton, renderUpdateInfo,
       renderResults, renderBreakdown, renderLogs, openGreetingDrawer,
       destroy() { panel.remove(); pill.remove(); }
     };

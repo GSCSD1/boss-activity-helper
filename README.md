@@ -5,8 +5,15 @@
 ## 安装 / 更新
 1. 打开 Chrome，进入 `chrome://extensions`
 2. 打开右上角「开发者模式」
-3. 点「加载已解压的扩展程序」，选择项目根目录文件夹（如 `boss-activity-helper`）；如已安装过，点扩展卡片上的 **刷新图标** 即可更新
+3. 点「加载已解压的扩展程序」，选择项目根目录文件夹（如 `boss-activity-helper`）
 4. 登录 https://www.zhipin.com （需 Chrome 111+）
+
+### 自动检测更新与同步
+- 插件会每 6 小时自动静默检查本仓库的 GitHub Releases（若未发 Release 则回退比对 `main` 分支的 `manifest.json` 版本号），也可在工作台或 Popup 顶部**点击版本号**立即手动检查。
+- 发现新版本后，工作台顶部会弹出更新提示条：
+  - **通过 `git clone` 安装**：直接双击根目录的 `update.bat`（自动执行 `git pull --ff-only origin main`），然后到 `chrome://extensions` 点扩展卡片的 **刷新图标** 即可。
+  - **通过 ZIP 压缩包安装**：点击提示条里的「下载新版 ZIP」覆盖解压到原目录，再在 `chrome://extensions` 点刷新即可。
+- 发布新版本时，只需把 `manifest.json` 里的 `version` 递增（或创建更高版本号的 GitHub Release）并推送，所有已安装用户的插件就会自动提示更新。
 
 ## 核心功能
 - **⭐ HR 活跃度筛选（11 档）**：在线 > 刚刚活跃 > 今日活跃 > 3日内 > 本周 > 2周内 > 本月 > 2月内 > 3月内 > 半年内 > 半年前，结果按活跃度排序并缓存 4 小时

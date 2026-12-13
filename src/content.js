@@ -1146,6 +1146,24 @@
         refreshAllViews();
         ui.setStatus('已清空本地投递记录与今日计数');
         addLog('pass', '计数', '已手动清空本地投递记录与今日计数');
+      },
+      async onCheckUpdate() {
+        ui.setStatus('正在检查 GitHub 最新版本…');
+        const res = await callBackground('zdtd-check-update', { force: true });
+        if (!res.ok) {
+          ui.setStatus(`检查更新失败：${res.error || '无法连接 GitHub'}`, true);
+          return;
+        }
+        ui.renderUpdateInfo({ ...res, ignored: false });
+        if (res.hasUpdate) {
+          ui.setStatus(`发现新版本 v${res.remoteVersion}（当前 v${res.currentVersion}），可下载覆盖或双击 update.bat 更新`);
+          addLog('ai', '更新', `发现 GitHub 新版本 v${res.remoteVersion}`);
+        } else {
+          ui.setStatus(`当前已是最新版本 v${res.currentVersion}`);
+        }
+      },
+      async onIgnoreUpdate(version) {
+        await callBackground('zdtd-ignore-update', { version });
       }
     });
 
@@ -1154,6 +1172,10 @@
     ui.setCollapsed(collapsed, false);
     ui.renderRunButton(running, settings.workMode);
     refreshAllViews();
+    // 静默检查 GitHub 版本更新（6 小时缓存，不阻塞页面）
+    callBackground('zdtd-check-update', { force: false }).then((res) => {
+      if (ui && res && res.ok) ui.renderUpdateInfo(res);
+    }).catch(() => {});
   }
 
   // popup 发来的指令与跨页同步
@@ -1187,6 +1209,18 @@
         appliedMap = changes[APPLIED_KEY].newValue || {};
         jobs.forEach((j) => { j.applied = !!appliedMap[j.id]; });
         changed = true;
+      }
+      if (changes.zdtd_update_cache || changes.zdtd_update_ignored) {
+        storageGet(['zdtd_update_cache', 'zdtd_update_ignored']).then((st) => {
+          if (ui && st.zdtd_update_cache) {
+            const c = st.zdtd_update_cache;
+            ui.renderUpdateInfo({
+              ok: true,
+              ...c,
+              ignored: !!(c.hasUpdate && st.zdtd_update_ignored && c.remoteVersion === st.zdtd_update_ignored)
+            });
+          }
+        });
       }
       if (changed) { decorateAll(); refreshAllViews(); }
     });

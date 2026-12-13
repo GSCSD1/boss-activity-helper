@@ -131,3 +131,10 @@ test('storage helpers 在扩展上下文失效时不抛异常并触发回调', a
   assert.strictEqual(r, false);
   assert.ok(warned >= 1);
 });
+
+test('compareSemver 正确比较语义化版本号', () => {
+  assert.strictEqual(ZD.compareSemver('0.2.2', '0.2.1'), 1);
+  assert.strictEqual(ZD.compareSemver('v0.10.0', '0.2.9'), 1);
+  assert.strictEqual(ZD.compareSemver('v1.0.0', '1.0.0'), 0);
+  assert.strictEqual(ZD.compareSemver('0.2.1', '0.2.2'), -1);
+});

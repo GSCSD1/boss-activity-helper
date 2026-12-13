@@ -488,6 +488,38 @@ try {
   check(/沟通上限/.test(hardStatusText), `状态栏明确提示已达沟通上限 (${hardStatusText})`);
   check(hardLimitCalls === 1 && /BOSS 返回沟通上限/.test(logText), `150 次真每日上限（含「明天再来吧」）不误重试并立即停止 (请求 ${hardLimitCalls} 次)`);
 
+  // [10] GitHub 自动更新检测提示条与忽略机制
+  console.log('\n[10] GitHub 版本更新提示条与忽略状态');
+  await mp.click('#zdtd-panel .zd-tab[data-tab="dashboard"]');
+  const up = await ctx.newPage();
+  await up.goto(`chrome-extension://${me.id}/popup/popup.html`);
+  await up.evaluate(async () => {
+    await chrome.storage.local.set({
+      zdtd_update_ignored: '',
+      zdtd_update_cache: {
+        currentVersion: chrome.runtime.getManifest().version,
+        remoteVersion: '9.9.9',
+        hasUpdate: true,
+        releaseUrl: 'https://github.com/GSCSD1/boss-activity-helper/releases/tag/v9.9.9',
+        zipUrl: 'https://github.com/GSCSD1/boss-activity-helper/archive/refs/heads/main.zip',
+        notes: '新增测试更新说明',
+        source: 'release',
+        checkedAt: Date.now()
+      }
+    });
+  });
+  await mp.waitForFunction(() => getComputedStyle(document.querySelector('#zdtd-panel .zd-update-bar')).display !== 'none', null, { timeout: 5000 });
+  const updText = await mp.textContent('#zdtd-panel .zd-upd-text') || '';
+  const hasUpdCls = await mp.locator('#zdtd-panel .zd-check-update.has-update').count();
+  check(updText.includes('v9.9.9') && hasUpdCls === 1, `检测到新版本后顶部展示更新提示条与高亮版本号 (${updText.slice(0, 32)})`);
+  await up.reload();
+  await up.waitForFunction(() => /9\.9\.9/.test(document.querySelector('#verBtn')?.textContent || ''), null, { timeout: 5000 });
+  check(true, 'Popup 顶部版本徽章同步显示新版本提示 (发现 v9.9.9)');
+  await mp.click('#zdtd-panel .zd-upd-dismiss');
+  await mp.waitForFunction(() => getComputedStyle(document.querySelector('#zdtd-panel .zd-update-bar')).display === 'none', null, { timeout: 5000 });
+  const ignoredSaved = await up.evaluate(() => chrome.storage.local.get('zdtd_update_ignored').then((r) => r.zdtd_update_ignored));
+  check(ignoredSaved === '9.9.9', `点击「忽略」后隐藏提示条并持久化忽略版本 (${ignoredSaved})`);
+
   console.log('\n页面 JS 错误：', consoleErrors.length ? consoleErrors : '无');
   check(consoleErrors.length === 0, '无页面脚本异常');
 } catch (e) {

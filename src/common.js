@@ -259,6 +259,18 @@
     return `<svg class="zd-svg" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`;
   }
 
+  function compareSemver(a, b) {
+    const pa = String(a || '0').replace(/^v/i, '').split('.').map((x) => parseInt(x, 10) || 0);
+    const pb = String(b || '0').replace(/^v/i, '').split('.').map((x) => parseInt(x, 10) || 0);
+    const n = Math.max(pa.length, pb.length, 3);
+    for (let i = 0; i < n; i++) {
+      const da = pa[i] || 0;
+      const db = pb[i] || 0;
+      if (da !== db) return da > db ? 1 : -1;
+    }
+    return 0;
+  }
+
   let _invalidatedCb = null;
   function onExtInvalidated(cb) { _invalidatedCb = cb; }
 
@@ -298,6 +310,6 @@
     DEFAULT_SETTINGS: DEFAULT_PROFILE_SETTINGS, DEFAULT_PROFILE_SETTINGS,
     createProfile, normalizeStore, todayKey,
     splitWords, parseSalary, renderTemplate, parseAiMatchResponse, cleanGreetingText,
-    icon, extAlive, onExtInvalidated, storageGet, storageSet, storageRemove
+    icon, compareSemver, extAlive, onExtInvalidated, storageGet, storageSet, storageRemove
   };
 })(typeof window !== 'undefined' ? window : self);

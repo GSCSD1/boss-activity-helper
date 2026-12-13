@@ -164,6 +164,59 @@ $('resetDaily').onclick = async () => {
   $('todayBadge').textContent = `今日投递 0/${s.dailyApplyLimit}`;
 };
 
+let latestUpdateInfo = null;
+function renderPopupUpdate(info) {
+  const btn = $('verBtn');
+  if (!btn) return;
+  const cur = (chrome.runtime.getManifest && chrome.runtime.getManifest().version) || '0.2.1';
+  if (!info || !info.ok) {
+    btn.classList.remove('has-update');
+    btn.textContent = `v${cur}`;
+    return;
+  }
+  latestUpdateInfo = info;
+  if (info.hasUpdate) {
+    btn.classList.add('has-update');
+    btn.textContent = `发现 v${info.remoteVersion}`;
+    btn.title = `发现 GitHub 新版本 v${info.remoteVersion}，点击打开下载页面`;
+  } else {
+    btn.classList.remove('has-update');
+    btn.textContent = `v${info.currentVersion || cur}`;
+    btn.title = `当前已是最新 v${info.currentVersion || cur}，点击重新检查`;
+  }
+}
+
+async function checkPopupUpdate(force) {
+  const btn = $('verBtn');
+  if (force && btn) btn.textContent = '检查中…';
+  try {
+    const res = await chrome.runtime.sendMessage({ type: 'zdtd-check-update', payload: { force: !!force } });
+    renderPopupUpdate(res);
+    if (force) {
+      if (res && res.ok) {
+        $('msg').textContent = res.hasUpdate
+          ? `发现新版本 v${res.remoteVersion}，再次点击版本号打开下载页`
+          : `当前已是最新版本 v${res.currentVersion}`;
+      } else {
+        $('msg').textContent = `检查更新失败：${(res && res.error) || '网络异常'}`;
+      }
+    }
+  } catch (e) {
+    if (force) $('msg').textContent = '检查更新失败，请稍后重试';
+  }
+}
+
+if ($('verBtn')) {
+  renderPopupUpdate(null);
+  $('verBtn').onclick = () => {
+    if (latestUpdateInfo && latestUpdateInfo.hasUpdate && latestUpdateInfo.releaseUrl) {
+      chrome.tabs.create({ url: latestUpdateInfo.releaseUrl });
+    } else {
+      checkPopupUpdate(true);
+    }
+  };
+}
+
 $('keyword').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('go').click(); });
 document.addEventListener('change', (e) => {
   if (e.target.id === 'profileSel') return;
@@ -172,3 +225,4 @@ document.addEventListener('change', (e) => {
 
 fillOptions();
 load();
+checkPopupUpdate(false);
