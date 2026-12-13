@@ -275,10 +275,12 @@
       updateStats();
     } else if (e.data.type === 'activity' && e.data.id) {
       const prev = cache[e.data.id] || {};
+      const contactedBy = { ...(prev.contactedBy || {}) };
+      if (e.data.contacted) contactedBy[accountKey] = true;
       cache[e.data.id] = {
         text: e.data.activeText || prev.text || '',
         jd: e.data.jd || prev.jd || '',
-        contacted: !!(e.data.contacted || prev.contacted),
+        contactedBy,
         t: Date.now()
       };
       const j = jobs.get(e.data.id);
@@ -946,18 +948,53 @@
     const nextA = next && next.closest('a');
     if (nextA && !nextA.classList.contains('disabled')) {
       nextA.click();
-    } else {
-      const scrollers = [document.scrollingElement,
-        ...document.querySelectorAll('.job-list-container, .rec-job-list, .job-list-box, .search-job-result')];
-      scrollers.forEach((el) => { if (el) el.scrollTop = el.scrollHeight; });
+      for (let i = 0; i < 16; i++) {
+        await sleep(500);
+        scanDom();
+        if (jobs.size > before) return true;
+      }
+      return false;
+    }
+
+    // 临时恢复被 hideUnmatched 隐藏的卡片占位，防止左侧列表高度塌缩为 0 导致 BOSS 无限滚动无法触发
+    document.documentElement.classList.add('zd-loading-more');
+    const triggerScrollLoad = async () => {
+      const scrollers = [
+        document.scrollingElement,
+        ...document.querySelectorAll('.job-list-container, .rec-job-list, .job-list-box, .search-job-result, .page-jobs-main')
+      ].filter(Boolean);
+      scrollers.forEach((el) => {
+        if (el.scrollHeight > el.clientHeight) {
+          el.scrollTop = Math.max(0, el.scrollHeight - el.clientHeight - 260);
+        }
+      });
+      await sleep(120);
+      scrollers.forEach((el) => {
+        el.scrollTop = el.scrollHeight;
+        el.dispatchEvent(new Event('scroll', { bubbles: true }));
+      });
       window.scrollTo(0, document.body.scrollHeight);
+      window.dispatchEvent(new Event('scroll'));
+      const cards = document.querySelectorAll('.job-card-box, .job-card-wrapper');
+      const lastCard = cards.length ? cards[cards.length - 1] : null;
+      if (lastCard && !lastCard.closest('#zdtd-panel')) {
+        try { lastCard.scrollIntoView({ block: 'end' }); } catch (e) { /* ignore */ }
+      }
+    };
+
+    try {
+      await triggerScrollLoad();
+      for (let i = 0; i < 16; i++) {
+        if (stopFlag) return false;
+        await sleep(450);
+        scanDom();
+        if (jobs.size > before) return true;
+        if (i === 4 || i === 9) await triggerScrollLoad();
+      }
+      return false;
+    } finally {
+      document.documentElement.classList.remove('zd-loading-more');
     }
-    for (let i = 0; i < 16; i++) {
-      await sleep(500);
-      scanDom();
-      if (jobs.size > before) return true;
-    }
-    return false;
   }
 
   async function run() {
