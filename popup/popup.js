@@ -98,9 +98,13 @@ async function save() {
   return s;
 }
 
+let activeAccountKey = 'default';
+let activeAccountName = '';
+
 async function load() {
   const r = await chrome.storage.local.get([
-    'zdtd_profiles', 'zdtd_active_profile', 'zdtd_settings', 'zdtd_daily_apply'
+    'zdtd_profiles', 'zdtd_active_profile', 'zdtd_settings',
+    'zdtd_daily_apply', 'zdtd_accounts_state', 'zdtd_last_account'
   ]);
   const norm = normalizeStore(r);
   profiles = norm.profiles;
@@ -108,9 +112,14 @@ async function load() {
   renderProfileSelect();
   const s = activeProfile().settings;
   applyForm(s);
+  const lastAcc = r.zdtd_last_account || {};
+  activeAccountKey = lastAcc.key || 'default';
+  activeAccountName = lastAcc.name || '';
   const td = todayKey();
-  const cnt = r.zdtd_daily_apply && r.zdtd_daily_apply.date === td ? r.zdtd_daily_apply.count : 0;
-  $('todayBadge').textContent = `今日投递 ${cnt}/${s.dailyApplyLimit}`;
+  const accRec = (r.zdtd_accounts_state || {})[activeAccountKey];
+  const daily = (accRec && accRec.dailyApply) || r.zdtd_daily_apply;
+  const cnt = daily && daily.date === td ? daily.count : 0;
+  $('todayBadge').textContent = `${activeAccountName ? activeAccountName + ' · ' : ''}今日投递 ${cnt}/${s.dailyApplyLimit}`;
 }
 
 async function activeTab() {
@@ -159,9 +168,13 @@ $('current').onclick = async () => {
 };
 
 $('resetDaily').onclick = async () => {
-  await chrome.storage.local.set({ zdtd_daily_apply: { date: todayKey(), count: 0 } });
+  const zero = { date: todayKey(), count: 0 };
+  const r = await chrome.storage.local.get('zdtd_accounts_state');
+  const accMap = { ...(r.zdtd_accounts_state || {}) };
+  accMap[activeAccountKey] = { ...(accMap[activeAccountKey] || { appliedMap: {} }), dailyApply: zero };
+  await chrome.storage.local.set({ zdtd_daily_apply: zero, zdtd_accounts_state: accMap });
   const s = activeProfile().settings;
-  $('todayBadge').textContent = `今日投递 0/${s.dailyApplyLimit}`;
+  $('todayBadge').textContent = `${activeAccountName ? activeAccountName + ' · ' : ''}今日投递 0/${s.dailyApplyLimit}`;
 };
 
 let latestUpdateInfo = null;

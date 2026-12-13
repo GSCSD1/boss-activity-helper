@@ -16,6 +16,8 @@
   const CACHE_KEY = 'zdtd_active_cache';
   const APPLIED_KEY = 'zdtd_applied_ids';
   const DAILY_KEY = 'zdtd_daily_apply';
+  const ACCOUNTS_KEY = 'zdtd_accounts_state';
+  const LAST_ACC_KEY = 'zdtd_last_account';
   const CACHE_TTL = 4 * 60 * 60 * 1000;
   const UNKNOWN_TTL = 30 * 60 * 1000;
 
@@ -25,7 +27,9 @@
   let activeProfileId = '';
   let settings = { ...DEFAULT_PROFILE_SETTINGS };
   let cache = {};
-  let appliedMap = {};        // { [jobId]: timestamp }
+  let accountKey = 'default';
+  let accountName = '';
+  let appliedMap = {};        // { [jobId]: timestamp } (按当前登录 BOSS 账号独立隔离)
   let dailyApply = { date: todayKey(), count: 0 };
 
   let running = false;
@@ -107,10 +111,64 @@
     if (ui) ui.setStatus('插件刚刚更新或重载，请按 F5 刷新当前 BOSS 页面后再使用。', true);
   });
 
+  function detectBossAccount() {
+    const sels = [
+      '.nav-figure .label-text',
+      '.user-nav .label-text',
+      'a[ka="header-username"]',
+      '.header-user .name',
+      '.nav-figure span',
+      '.user-name'
+    ];
+    for (const sel of sels) {
+      for (const el of document.querySelectorAll(sel)) {
+        if (el.closest('#zdtd-slot, #zdtd-panel, #zdtd-pill')) continue;
+        const txt = (el.textContent || '').replace(/\s+/g, ' ').trim();
+        if (!txt || txt.length > 24) continue;
+        if (/^(登录|注册|消息|简历|首页|职位|公司|上传简历|我要招聘|APP|校园|海外|无障碍专区|登录\/注册)$/i.test(txt)) continue;
+        return { key: 'acc_' + txt, name: txt };
+      }
+    }
+    return { key: 'default', name: '' };
+  }
+
+  function applyAccountRecord(raw) {
+    const accMap = (raw && raw[ACCOUNTS_KEY]) || {};
+    const td = todayKey();
+    const rec = accMap[accountKey];
+    if (rec) {
+      appliedMap = rec.appliedMap || {};
+      dailyApply = (rec.dailyApply && rec.dailyApply.date === td) ? rec.dailyApply : { date: td, count: 0 };
+    } else if (accountKey === 'default' || Object.keys(accMap).length === 0) {
+      appliedMap = (raw && raw[APPLIED_KEY]) || {};
+      dailyApply = (raw && raw[DAILY_KEY] && raw[DAILY_KEY].date === td) ? raw[DAILY_KEY] : { date: td, count: 0 };
+    } else {
+      appliedMap = {};
+      dailyApply = { date: td, count: 0 };
+    }
+    jobs.forEach((j) => { j.applied = !!appliedMap[j.id]; });
+  }
+
+  async function syncDetectedAccount() {
+    const det = detectBossAccount();
+    if (det.key === accountKey && det.name === accountName) return;
+    accountKey = det.key;
+    accountName = det.name;
+    const r = await storageGet([ACCOUNTS_KEY, APPLIED_KEY, DAILY_KEY]);
+    applyAccountRecord(r);
+    await storageSet({ [LAST_ACC_KEY]: { key: accountKey, name: accountName } });
+    if (ui && ui.setAccountLabel) ui.setAccountLabel(accountName);
+    decorateAll();
+    refreshAllViews();
+  }
+
   async function loadStore() {
+    const det = detectBossAccount();
+    accountKey = det.key;
+    accountName = det.name;
     const r = await storageGet([
       'zdtd_profiles', 'zdtd_active_profile', 'zdtd_settings',
-      CACHE_KEY, APPLIED_KEY, DAILY_KEY, 'zdtd_ui_collapsed'
+      CACHE_KEY, APPLIED_KEY, DAILY_KEY, ACCOUNTS_KEY, 'zdtd_ui_collapsed'
     ]);
     const norm = normalizeStore(r);
     profiles = norm.profiles;
@@ -125,9 +183,8 @@
       if (now - cache[k].t > ttl) delete cache[k];
     }
 
-    appliedMap = r[APPLIED_KEY] || {};
-    const td = todayKey();
-    dailyApply = (r[DAILY_KEY] && r[DAILY_KEY].date === td) ? r[DAILY_KEY] : { date: td, count: 0 };
+    applyAccountRecord(r);
+    storageSet({ [LAST_ACC_KEY]: { key: accountKey, name: accountName } });
     return { collapsed: !!r.zdtd_ui_collapsed };
   }
 
@@ -148,8 +205,13 @@
     cacheTimer = setTimeout(() => { storageSet({ [CACHE_KEY]: cache }); }, 800);
   }
 
-  function saveAppliedState() {
+  async function saveAppliedState() {
+    const r = await storageGet(ACCOUNTS_KEY);
+    const accMap = { ...(r[ACCOUNTS_KEY] || {}) };
+    accMap[accountKey] = { dailyApply: { ...dailyApply }, appliedMap: { ...appliedMap } };
     return storageSet({
+      [ACCOUNTS_KEY]: accMap,
+      [LAST_ACC_KEY]: { key: accountKey, name: accountName },
       [APPLIED_KEY]: appliedMap,
       [DAILY_KEY]: dailyApply
     });
@@ -398,8 +460,9 @@
     const c = cache[job.id];
     const cacheFresh = c && Date.now() - c.t < (c.text ? CACHE_TTL : UNKNOWN_TTL);
     const cacheHasJd = c && c.jd !== undefined && (c.jd !== '' || !requireJd);
+    const cachedContacted = !!(c && (c.contactedBy ? c.contactedBy[accountKey] : (accountKey === 'default' && c.contacted)));
     if (cacheFresh && (!requireJd || cacheHasJd)) {
-      return { text: c.text || '', jd: c.jd || '', contacted: !!c.contacted, cached: true };
+      return { text: c.text || '', jd: c.jd || '', contacted: cachedContacted, cached: true };
     }
     if (job.online && !requireJd) {
       return { text: '在线', jd: (c && c.jd) || job.jd || '', contacted: !!job.contacted, cached: true };
@@ -425,8 +488,10 @@
     }
     const text = (got && got.activeText) || (job.online ? '在线' : '') || (c && c.text) || '';
     const jd = (got && got.jd) || (c && c.jd) || '';
-    const contacted = !!((got && got.contacted) || job.contacted || (c && c.contacted));
-    cache[job.id] = { text, jd, contacted, t: Date.now() };
+    const contacted = !!((got && got.contacted) || job.contacted || cachedContacted);
+    const contactedBy = { ...(c && c.contactedBy ? c.contactedBy : {}) };
+    if (contacted) contactedBy[accountKey] = true;
+    cache[job.id] = { text, jd, contactedBy, t: Date.now() };
     saveCacheSoon();
     return { text, jd, contacted, cached: false };
   }
@@ -543,9 +608,31 @@
       (/上限|沟通次数/.test(s) && !/还剩\s*[1-9]\d*\s*次|剩余\s*[1-9]\d*\s*次/.test(s));
   }
 
-  function isSoftQuotaReminder(msg) {
+  function isSoftQuotaReminder(msg, info) {
     const s = String(msg || '');
-    return /还剩\s*[1-9]\d*\s*次|剩余\s*[1-9]\d*\s*次/.test(s) && !isHardQuotaLimit(s);
+    if (isHardQuotaLimit(s)) return false;
+    if (/还剩\s*[1-9]\d*\s*次|剩余\s*[1-9]\d*\s*次/.test(s)) return true;
+    if (/开聊提醒/.test(s) && (!info || info.blockLevel === 0 || info.blockLevel == null)) return true;
+    return false;
+  }
+
+  function extractApplyDialogInfo(json) {
+    const zp = (json && json.zpData) || {};
+    const biz = zp.bizData || {};
+    const dlg = biz.chatRemindDialog || zp.chatRemindDialog || biz.dialog || zp.dialog || null;
+    const parts = [
+      json && json.message,
+      dlg && dlg.title,
+      dlg && dlg.subTitle,
+      dlg && dlg.content,
+      dlg && dlg.desc,
+      zp.toast,
+      zp.stateDesc,
+      zp.limitTips
+    ].filter((x) => typeof x === 'string' && x.trim());
+    const fullText = parts.join(' ');
+    const blockLevel = dlg && dlg.blockLevel != null ? Number(dlg.blockLevel) : null;
+    return { dlg, fullText, blockLevel };
   }
 
   function scanBossQuotaModal() {
@@ -581,7 +668,7 @@
       const kind = isHardQuotaLimit(txt) ? 'hard' : (isSoftQuotaReminder(txt) ? 'soft' : 'none');
       if (kind === 'none') continue;
 
-      const btns = [...dlg.querySelectorAll('button, a, .btn, [role="button"], span')];
+      const btns = [...dlg.querySelectorAll('button, a, .btn, .sure-btn, .confirm-btn, .boss-btn, [role="button"], span, .dialog-footer div')];
       let closeBtn = btns.find((b) => {
         const label = (b.textContent || '').replace(/\s+/g, '');
         if (!/^(好|好的|知道了|我知道了|确定|关闭|继续沟通|继续)$/.test(label)) return false;
@@ -611,6 +698,56 @@
       return { kind, clicked, text: txt };
     }
     return { kind: 'none', clicked: false, text: '' };
+  }
+
+  function findVisibleNativeChatBtn(pattern) {
+    const nodes = document.querySelectorAll('.btn-startchat, .op-btn-chat, .job-detail-op a, .job-detail-op button, a[ka*="chat"], button');
+    for (const el of nodes) {
+      if (el.closest('#zdtd-slot, #zdtd-panel, #zdtd-pill')) continue;
+      const txt = (el.textContent || '').replace(/\s+/g, '');
+      if (!pattern.test(txt)) continue;
+      const st = getComputedStyle(el);
+      if (st.display === 'none' || st.visibility === 'hidden') continue;
+      const r = el.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) return el;
+    }
+    return null;
+  }
+
+  /**
+   * BOSS 在第 120 次触发「开聊提醒」时，若纯接口重试仍被拦截，
+   * 通过触发 BOSS 原生「立即沟通」弹出官方温馨提示并点击「好」，走 BOSS 官方确认回调。
+   */
+  async function acknowledgeViaNativeBossChat(job) {
+    try {
+      const link = [...document.querySelectorAll('a[href*="/job_detail/"]')]
+        .find((a) => !a.closest('#zdtd-slot, #zdtd-panel') && jobIdFromHref(a.getAttribute('href')) === job.id);
+      const card = link && cardOf(link);
+      if (card) {
+        card.click();
+        await sleep(500);
+      }
+      const startBtn = findVisibleNativeChatBtn(/立即沟通/);
+      if (!startBtn) return { acknowledged: false, appliedByNative: false, hardLimit: false };
+
+      startBtn.click();
+      for (let i = 0; i < 18; i++) {
+        await sleep(200);
+        const m = scanBossQuotaModal();
+        if (m.kind === 'hard') return { acknowledged: false, appliedByNative: false, hardLimit: true, text: m.text };
+        if (m.kind === 'soft' && m.clicked) {
+          await sleep(750);
+          const m2 = scanBossQuotaModal();
+          if (m2.kind === 'hard') return { acknowledged: false, appliedByNative: false, hardLimit: true, text: m2.text };
+          const appliedByNative = !!findVisibleNativeChatBtn(/继续沟通/);
+          return { acknowledged: true, appliedByNative, hardLimit: false };
+        }
+        if (findVisibleNativeChatBtn(/继续沟通/)) {
+          return { acknowledged: true, appliedByNative: true, hardLimit: false };
+        }
+      }
+    } catch (e) { /* ignore */ }
+    return { acknowledged: false, appliedByNative: false, hardLimit: false };
   }
 
   function ensureTodayCounter() {
@@ -643,33 +780,62 @@
     let modalRes = scanBossQuotaModal();
 
     if (json.code !== 0) {
-      const msg = json.message || `错误码 ${json.code}`;
-      if (modalRes.kind !== 'hard' && isSoftQuotaReminder(msg)) {
-        addLog('warn', '余量提醒', `${job.name} 触发 BOSS 阶段提醒（${msg}），确认弹窗后重试`);
+      const info = extractApplyDialogInfo(json);
+      const fullMsg = info.fullText || json.message || `错误码 ${json.code}`;
+      if (isHardQuotaLimit(fullMsg) || modalRes.kind === 'hard') {
+        addLog('warn', '上限', `BOSS 返回沟通上限：${fullMsg}`);
+        return { ok: false, limitReached: true, msg: fullMsg };
+      }
+      if (isSoftQuotaReminder(fullMsg, info)) {
+        addLog('warn', '余量提醒', `${job.name} 触发 BOSS 阶段提醒（${fullMsg}），尝试自动确认并继续`);
         await sleep(350);
         modalRes = scanBossQuotaModal();
         if (modalRes.kind === 'hard') {
-          return { ok: false, limitReached: true, msg };
+          return { ok: false, limitReached: true, msg: fullMsg };
         }
-        await sleep(550);
+        await sleep(500);
         json = await sendAdd();
         await sleep(250);
         modalRes = scanBossQuotaModal();
+
+        // 若纯接口重试仍返回「开聊提醒」，触发 BOSS 原生「立即沟通」→ 自动点击「好」完成官方确认
+        if (json.code !== 0) {
+          const info2 = extractApplyDialogInfo(json);
+          const fullMsg2 = info2.fullText || json.message || '';
+          if (modalRes.kind !== 'hard' && !isHardQuotaLimit(fullMsg2) && isSoftQuotaReminder(fullMsg2, info2)) {
+            addLog('ai', '提示处理', '尝试通过 BOSS 原生「立即沟通」弹窗自动确认 120 次提醒…');
+            const ack = await acknowledgeViaNativeBossChat(job);
+            if (ack.hardLimit) {
+              addLog('warn', '上限', `BOSS 返回沟通上限：${ack.text || fullMsg2}`);
+              return { ok: false, limitReached: true, msg: ack.text || fullMsg2 };
+            }
+            if (ack.appliedByNative) {
+              json = { code: 0 };
+            } else if (ack.acknowledged) {
+              await sleep(450);
+              json = await sendAdd();
+              await sleep(250);
+              modalRes = scanBossQuotaModal();
+            }
+          }
+        }
       }
     }
 
     if (json.code !== 0) {
-      const msg = json.message || `错误码 ${json.code}`;
-      if (isHardQuotaLimit(msg) || modalRes.kind === 'hard') {
-        addLog('warn', '上限', `BOSS 返回沟通上限：${msg}`);
-        return { ok: false, limitReached: true, msg };
+      const info = extractApplyDialogInfo(json);
+      const fullMsg = info.fullText || json.message || `错误码 ${json.code}`;
+      if (isHardQuotaLimit(fullMsg) || modalRes.kind === 'hard') {
+        addLog('warn', '上限', `BOSS 返回沟通上限：${fullMsg}`);
+        return { ok: false, limitReached: true, msg: fullMsg };
       }
-      if (isSoftQuotaReminder(msg)) {
-        addLog('warn', '余量提醒', `${job.name} 遇到余量提醒仍未放行（${msg}），跳过当前岗位并继续后续投递`);
-        return { ok: false, softReminder: true, msg };
+      if (isSoftQuotaReminder(fullMsg, info)) {
+        const tip = `${fullMsg}（请在右侧任意岗位手动点一次「立即沟通」并在弹窗点「好」后继续）`;
+        addLog('warn', '余量提醒', `${job.name} 触发开聊提醒仍未放行：${tip}`);
+        return { ok: false, softReminder: true, msg: tip };
       }
-      addLog('warn', '投递', `${job.name} 打招呼失败：${msg}`);
-      return { ok: false, msg };
+      addLog('warn', '投递', `${job.name} 打招呼失败：${fullMsg}`);
+      return { ok: false, msg: fullMsg };
     }
 
     job.applied = true;
@@ -972,6 +1138,7 @@
     clearTimeout(decoTimer);
     decoTimer = setTimeout(() => {
       if (ui && ui.ensureMounted) ui.ensureMounted();
+      syncDetectedAccount();
       scanDom();
       decorateAll();
       updateStats();
@@ -1269,6 +1436,7 @@
     ui.applySettings(settings, true);
     ui.setCollapsed(collapsed, false);
     ui.renderRunButton(running, settings.workMode);
+    if (ui.setAccountLabel) ui.setAccountLabel(accountName);
     refreshAllViews();
     // 静默检查 GitHub 版本更新（6 小时缓存，不阻塞页面）
     callBackground('zdtd-check-update', { force: false }).then((res) => {
@@ -1298,15 +1466,27 @@
     chrome.storage.onChanged.addListener((changes, area) => {
       if (area !== 'local') return;
       let changed = false;
-      if (changes[DAILY_KEY]) {
-        const v = changes[DAILY_KEY].newValue;
-        dailyApply = (v && v.date === todayKey()) ? v : { date: todayKey(), count: 0 };
-        changed = true;
-      }
-      if (changes[APPLIED_KEY]) {
-        appliedMap = changes[APPLIED_KEY].newValue || {};
-        jobs.forEach((j) => { j.applied = !!appliedMap[j.id]; });
-        changed = true;
+      if (changes[ACCOUNTS_KEY]) {
+        const accMap = changes[ACCOUNTS_KEY].newValue || {};
+        const rec = accMap[accountKey];
+        if (rec) {
+          const td = todayKey();
+          dailyApply = (rec.dailyApply && rec.dailyApply.date === td) ? rec.dailyApply : { date: td, count: 0 };
+          appliedMap = rec.appliedMap || {};
+          jobs.forEach((j) => { j.applied = !!appliedMap[j.id]; });
+          changed = true;
+        }
+      } else {
+        if (changes[DAILY_KEY]) {
+          const v = changes[DAILY_KEY].newValue;
+          dailyApply = (v && v.date === todayKey()) ? v : { date: todayKey(), count: 0 };
+          changed = true;
+        }
+        if (changes[APPLIED_KEY]) {
+          appliedMap = changes[APPLIED_KEY].newValue || {};
+          jobs.forEach((j) => { j.applied = !!appliedMap[j.id]; });
+          changed = true;
+        }
       }
       if (changes.zdtd_update_cache || changes.zdtd_update_ignored) {
         storageGet(['zdtd_update_cache', 'zdtd_update_ignored']).then((st) => {

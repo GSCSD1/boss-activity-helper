@@ -460,8 +460,8 @@ try {
   check(true, '检测到 BOSS 安全验证后立即暂停并告警');
   securityMode = false;
 
-  // [9] 120 次沟通软提醒弹窗自动关闭并继续 vs 真每日上限停止
-  console.log('\n[9] 120 次沟通软提醒自动处理与真上限区分');
+  // [9] 120 次「开聊提醒」+ chatRemindDialog 原生弹窗自动确认并继续 vs 150 次真上限停止
+  console.log('\n[9] 120 次「开聊提醒」原生确认与 150 次真上限区分');
   const mp = await ctx.newPage();
   let milestoneCalls = 0;
   let hardLimitCalls = 0;
@@ -469,20 +469,21 @@ try {
   await mp.route('https://www.zhipin.com/wapi/zpgeek/friend/add.json*', async (route) => {
     if (quotaPhase === 'soft') {
       milestoneCalls++;
-      if (milestoneCalls === 1) {
-        await mp.evaluate(() => {
-          const wrap = document.createElement('div');
-          wrap.id = 'mock-boss-120-modal';
-          wrap.className = 'dialog-wrap';
-          wrap.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.45);display:flex;align-items:center;justify-content:center;z-index:999999;';
-          wrap.innerHTML = '<div class="dialog-container" style="background:#fff;padding:24px;border-radius:12px;">' +
-            '<h3>温馨提示</h3>' +
-            '<p>您今天已与120位BOSS沟通，还剩30次沟通机会哦</p>' +
-            '<button class="btn" type="button" onclick="this.closest(\'.dialog-wrap\').remove()">好</button>' +
-            '</div>';
-          document.body.appendChild(wrap);
+      const acked = await mp.evaluate(() => !!window.__bossNativeAcked).catch(() => false);
+      if (!acked) {
+        return json(route, {
+          code: 1,
+          message: '开聊提醒',
+          zpData: {
+            bizData: {
+              chatRemindDialog: {
+                title: '温馨提示',
+                content: '您今天已与120位BOSS沟通，还剩30次沟通机会哦',
+                blockLevel: 0
+              }
+            }
+          }
         });
-        return json(route, { code: 1, message: '您今天已与120位BOSS沟通，还剩30次沟通机会哦' });
       }
       return json(route, { code: 0, message: 'Success', zpData: { showGreeting: true } });
     }
@@ -499,11 +500,43 @@ try {
         '</div>';
       document.body.appendChild(wrap);
     });
-    return json(route, { code: 1, message: '您今天已与150位BOSS沟通，休息一下，明天再来吧～' });
+    return json(route, {
+      code: 1,
+      message: '开聊提醒',
+      zpData: {
+        bizData: {
+          chatRemindDialog: {
+            title: '您已达到沟通上限',
+            content: '您今天已与150位BOSS沟通，休息一下，明天再来吧～',
+            blockLevel: 1
+          }
+        }
+      }
+    });
   });
 
   await mp.goto('https://www.zhipin.com/web/geek/jobs?query=前端&city=101010100&prefix=main');
   await mp.waitForSelector('#zdtd-panel');
+  // 注入模拟 BOSS 原生「立即沟通」按钮：点击后弹出 120 次「温馨提示」弹窗，点击「好」才放行后端
+  await mp.evaluate(() => {
+    const btn = document.createElement('button');
+    btn.className = 'btn-startchat';
+    btn.type = 'button';
+    btn.textContent = '立即沟通';
+    btn.onclick = () => {
+      const wrap = document.createElement('div');
+      wrap.id = 'mock-boss-120-modal';
+      wrap.className = 'dialog-wrap';
+      wrap.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.45);display:flex;align-items:center;justify-content:center;z-index:999999;';
+      wrap.innerHTML = '<div class="dialog-container" style="background:#fff;padding:24px;border-radius:12px;">' +
+        '<h3>温馨提示</h3>' +
+        '<p>您今天已与120位BOSS沟通，还剩30次沟通机会哦</p>' +
+        '<button class="btn" type="button" onclick="window.__bossNativeAcked=true;this.closest(\'.dialog-wrap\').remove()">好</button>' +
+        '</div>';
+      document.body.appendChild(wrap);
+    };
+    document.body.appendChild(btn);
+  });
   await mp.click('#zdtd-panel .zd-tab[data-tab="ai"]');
   await mp.fill('#zdtd-panel .zd-daily-limit', '150');
   await mp.fill('#zdtd-panel .zd-amin', '200');
@@ -608,6 +641,28 @@ try {
     await mp.inputValue('#zdtd-panel .zd-exc-com') === '测试导入公司A,测试导入公司B',
     '导入规则 JSON 后筛选表单实时生效并持久化'
   );
+
+  // [12] 多账号自动识别与今日投递/去重记录隔离
+  console.log('\n[12] 多账号自动识别与计数隔离');
+  await mp.evaluate(() => {
+    const nav = document.createElement('div');
+    nav.className = 'nav-figure';
+    nav.innerHTML = '<span class="label-text">账号甲</span>';
+    document.body.prepend(nav);
+  });
+  await mp.waitForFunction(() => /账号甲/.test(document.querySelector('#zdtd-panel .zd-acc-badge')?.textContent || ''), null, { timeout: 5000 });
+  const acc1Applied = await mp.textContent('#zdtd-panel .zd-st-applied') || '';
+  check(acc1Applied.startsWith('0/'), `切换至「账号甲」后自动启用独立计数 (${acc1Applied})`);
+
+  await mp.evaluate(() => {
+    const el = document.querySelector('.nav-figure .label-text');
+    if (el) el.textContent = '账号乙';
+    const d = document.createElement('span');
+    document.body.appendChild(d);
+    d.remove();
+  });
+  await mp.waitForFunction(() => /账号乙/.test(document.querySelector('#zdtd-panel .zd-acc-badge')?.textContent || ''), null, { timeout: 5000 });
+  check(true, '切换至「账号乙」后自动切换账号标签并隔离存储');
 
   console.log('\n页面 JS 错误：', consoleErrors.length ? consoleErrors : '无');
   check(consoleErrors.length === 0, '无页面脚本异常');

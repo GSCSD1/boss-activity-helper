@@ -420,12 +420,13 @@
                   <input class="zd-amin" type="number" min="1000" style="width:66px" /><span class="zd-unit">~</span><input class="zd-amax" type="number" min="1000" style="width:66px" /><span class="zd-unit">ms</span>
                 </div>
                 <div class="zd-apply-counter-bar">
-                  <span class="zd-ac-info">今日已投 <strong class="zd-ai-today-cnt">0</strong> 个 · 历史去重 <strong class="zd-applied-total">0</strong> 个</span>
+                  <span class="zd-ac-info"><span class="zd-acc-badge" style="display:none"></span>今日已投 <strong class="zd-ai-today-cnt">0</strong> 个 · 历史去重 <strong class="zd-applied-total">0</strong> 个</span>
                   <div class="zd-ac-btns">
                     <button type="button" class="zd-mini-reset zd-reset-daily-2" title="仅将今日投递数归零">清零计数</button>
                     <button type="button" class="zd-mini-reset zd-clear-applied-2" title="清零今日计数并清空已投岗位去重记录">清空记录</button>
                   </div>
                 </div>
+                <div class="zd-hint" style="margin:-2px 0 8px">多账号已自动按当前登录 BOSS 账号隔离计数与去重；如需多号同时并行投，建议使用 Chrome 多配置文件（右上角头像 → 添加）或 Chrome + Edge 并开，再用规则导出/导入一键同步配置。</div>
                 <label class="zd-fld"><span>兜底招呼语（AI 关闭或调用失败时使用）</span>
                   <textarea class="zd-fallback-greet" rows="2" placeholder="输入通用开场白..."></textarea>
                 </label>
@@ -1235,6 +1236,18 @@
       $('.zd-drawer-chat').disabled = !!loading;
     }
 
+    function setAccountLabel(name) {
+      const el = $('.zd-acc-badge');
+      if (!el) return;
+      if (name) {
+        el.textContent = `账号 ${name} · `;
+        el.style.display = 'inline';
+      } else {
+        el.textContent = '';
+        el.style.display = 'none';
+      }
+    }
+
     function setRulesMsg(msg, isOk) {
       const el = $('.zd-rules-msg');
       if (!el) return;
@@ -1287,7 +1300,7 @@
       ensureMounted: mountPanelInFlow,
       setCollapsed, setResultsExpanded, switchTab, ensureCityOption,
       renderProfiles, applySettings, readSettings,
-      renderStats, setStatus, setAiTestMsg, setRulesMsg, renderRunButton, renderUpdateInfo, setUpdateChecking,
+      renderStats, setStatus, setAiTestMsg, setRulesMsg, setAccountLabel, renderRunButton, renderUpdateInfo, setUpdateChecking,
       renderResults, renderBreakdown, renderLogs, openGreetingDrawer,
       destroy() {
         window.removeEventListener('scroll', scheduleStickySync);
