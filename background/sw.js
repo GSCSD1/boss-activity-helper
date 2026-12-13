@@ -71,6 +71,20 @@ async function checkGithubUpdate({ force = false } = {}) {
   } catch (e) { /* 回退到 main 分支 manifest.json */ }
 
   if (!remoteVersion) {
+    try {
+      const apiManifest = await fetchJsonWithTimeout(
+        `https://api.github.com/repos/${GITHUB_REPO}/contents/manifest.json?ref=${GITHUB_BRANCH}`,
+        { Accept: 'application/vnd.github.raw+json' },
+        8000
+      );
+      if (apiManifest.ok && apiManifest.data && apiManifest.data.version) {
+        remoteVersion = String(apiManifest.data.version).replace(/^v/i, '').trim();
+        source = 'main-api';
+      }
+    } catch (e) { /* 回退到 raw.githubusercontent.com */ }
+  }
+
+  if (!remoteVersion) {
     const raw = await fetchJsonWithTimeout(
       `https://raw.githubusercontent.com/${GITHUB_REPO}/${GITHUB_BRANCH}/manifest.json?t=${Date.now()}`,
       {},
