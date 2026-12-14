@@ -8,6 +8,7 @@
   const LIST_RE = /\/wapi\/zpgeek\/(search\/joblist|pc\/recommend\/job\/list|search\/joblist\/v2)/;
   const DETAIL_RE = /\/wapi\/zpgeek\/job\/(detail|card)\.json/;
   const SAFE_HEADER_RE = /^(zp_token|token|zp-product-id|platform|x-requested-with)$/i;
+  const FETCH_TIMEOUT_MS = 14000;
 
   const buffer = [];
   const capturedHeaders = {};
@@ -17,7 +18,9 @@
   const origFetch = window.fetch;
 
   function post(msg) {
-    window.postMessage(msg, window.location.origin);
+    try {
+      window.postMessage(msg, window.location.origin);
+    } catch (e) { /* ignore */ }
   }
 
   function recordHeader(k, v) {
@@ -27,16 +30,30 @@
     }
   }
 
+  function recordHeadersObject(hdrs) {
+    if (!hdrs) return;
+    try {
+      if (hdrs instanceof Headers) {
+        hdrs.forEach((v, k) => recordHeader(k, v));
+      } else if (Array.isArray(hdrs)) {
+        hdrs.forEach(([k, v]) => recordHeader(k, v));
+      } else if (typeof hdrs === 'object') {
+        Object.entries(hdrs).forEach(([k, v]) => recordHeader(k, v));
+      }
+    } catch (e) { /* ignore */ }
+  }
+
   function emit(url, text) {
     try {
+      const urlStr = String(url || '');
       const data = JSON.parse(text);
-      if (LIST_RE.test(url)) {
+      if (LIST_RE.test(urlStr)) {
         const list = data && data.zpData && (data.zpData.jobList || data.zpData.list);
         if (Array.isArray(list)) {
           const msg = {
             source: 'zdtd-hook',
             type: 'joblist',
-            url: String(url),
+            url: urlStr,
             hasMore: data.zpData.hasMore,
             list
           };
@@ -44,7 +61,7 @@
           if (buffer.length > 50) buffer.shift();
           post(msg);
         }
-      } else if (DETAIL_RE.test(url) && data && data.code === 0 && data.zpData) {
+      } else if (DETAIL_RE.test(urlStr) && data && data.code === 0 && data.zpData) {
         const zp = data.zpData;
         const ji = zp.jobInfo || {};
         const jc = zp.jobCard || {};
@@ -67,12 +84,14 @@
       return;
     }
     if (e.data.type === 'fetch' && e.data.reqId && typeof e.data.url === 'string') {
-      const { reqId, url, method, body, contentType } = e.data;
+      const { reqId, url, method, body, contentType, timeoutMs } = e.data;
       // 安全边界：仅允许相对路径下的 /wapi/zpgeek/ 或 /job_detail/ 同源接口
       if (!/^\/(?:wapi\/zpgeek\/|job_detail\/)/.test(url)) {
         post({ source: 'zdtd-hook', type: 'fetch-res', reqId, error: 'Blocked URL' });
         return;
       }
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), Math.max(3000, Number(timeoutMs) || FETCH_TIMEOUT_MS));
       try {
         const headers = {
           'X-Requested-With': 'XMLHttpRequest',
@@ -83,37 +102,42 @@
         const init = {
           method: method === 'POST' ? 'POST' : 'GET',
           credentials: 'include',
-          headers
+          headers,
+          signal: controller.signal
         };
         if (init.method === 'POST' && body != null) init.body = String(body);
         const res = await (origFetch || fetch)(url, init);
         const text = await res.text();
         post({ source: 'zdtd-hook', type: 'fetch-res', reqId, status: res.status, url: res.url, text });
       } catch (err) {
-        post({ source: 'zdtd-hook', type: 'fetch-res', reqId, error: (err && err.message) || 'fetch failed' });
+        const msg = err && err.name === 'AbortError' ? 'Request timeout' : ((err && err.message) || 'fetch failed');
+        post({ source: 'zdtd-hook', type: 'fetch-res', reqId, error: msg });
+      } finally {
+        clearTimeout(timer);
       }
     }
   });
 
   // XHR hook
   XMLHttpRequest.prototype.open = function (method, url) {
-    this.__zdUrl = url;
+    this.__zdUrl = String(url || '');
     return XO.apply(this, arguments);
   };
   XMLHttpRequest.prototype.setRequestHeader = function (name, value) {
-    if (this.__zdUrl && String(this.__zdUrl).includes('/wapi/')) {
+    if (this.__zdUrl && this.__zdUrl.includes('/wapi/')) {
       recordHeader(name, value);
     }
     return XH.apply(this, arguments);
   };
   XMLHttpRequest.prototype.send = function () {
-    if (this.__zdUrl && (LIST_RE.test(this.__zdUrl) || DETAIL_RE.test(this.__zdUrl))) {
+    const url = this.__zdUrl;
+    if (url && (LIST_RE.test(url) || DETAIL_RE.test(url))) {
       this.addEventListener('load', () => {
         try {
           const txt = this.responseType === '' || this.responseType === 'text'
             ? this.responseText
             : JSON.stringify(this.response);
-          emit(this.__zdUrl, txt);
+          emit(url, txt);
         } catch (e) { /* ignore */ }
       }, { once: true });
     }
@@ -124,14 +148,9 @@
   if (origFetch) {
     window.fetch = function (input, init) {
       const url = typeof input === 'string' ? input : (input && input.url) || '';
-      if (url.includes('/wapi/') && init && init.headers) {
-        try {
-          if (init.headers instanceof Headers) {
-            init.headers.forEach((v, k) => recordHeader(k, v));
-          } else if (typeof init.headers === 'object') {
-            Object.entries(init.headers).forEach(([k, v]) => recordHeader(k, v));
-          }
-        } catch (e) { /* ignore */ }
+      if (url.includes('/wapi/')) {
+        if (input && typeof input === 'object' && input.headers) recordHeadersObject(input.headers);
+        if (init && init.headers) recordHeadersObject(init.headers);
       }
       const p = origFetch.apply(this, arguments);
       if (LIST_RE.test(url) || DETAIL_RE.test(url)) {

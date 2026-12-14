@@ -197,7 +197,7 @@ function check(cond, msg) {
   else { failed++; console.log('  ✘ ' + msg); }
 }
 
-const SCRATCH = 'C:/Users/33122/.gemini/antigravity/brain/8fa34b49-4e1a-4723-939a-aa526b0d5141/scratch';
+const SCRATCH = process.env.E2E_SCREENSHOT_DIR || path.join(os.tmpdir(), 'zdtd-e2e-screenshots');
 fs.mkdirSync(SCRATCH, { recursive: true });
 const userDir = fs.mkdtempSync(path.join(os.tmpdir(), 'zdtd-e2e-v2-'));
 const ctx = await chromium.launchPersistentContext(userDir, {
@@ -351,6 +351,7 @@ try {
   }, null, { timeout: 15000 });
   const greetVal = await page.locator('#zdtd-panel .zd-drawer-text').inputValue();
   check(!greetVal.includes('<think>') && greetVal.includes('Vue3'), 'AI 招呼语自动去除 <think> 并展示');
+  await page.screenshot({ path: `${SCRATCH}/v3-drawer.png` });
 
   const [chatPage] = await Promise.all([ctx.waitForEvent('page'), page.click('#zdtd-panel .zd-drawer-chat')]);
   await chatPage.waitForLoadState('domcontentloaded').catch(() => {});
@@ -358,7 +359,19 @@ try {
   await chatPage.waitForFunction(() => (document.getElementById('chat-input')?.textContent || '').includes('Vue3'), null, { timeout: 15000 });
   check(true, 'chat_helper.js 自动将 AI 招呼语填入聊天输入框');
   await chatPage.close();
-  await page.click('#zdtd-panel .zd-drawer-close');
+
+  // 手动打开另一位 HR 的聊天页，绝不会误填不属于该 HR 的招呼语（防串号）
+  const strayChat = await ctx.newPage();
+  await strayChat.goto('https://www.zhipin.com/web/geek/chat?id=boss_stranger');
+  await strayChat.waitForTimeout(800);
+  const strayText = await strayChat.evaluate(() => document.getElementById('chat-input')?.textContent || '');
+  check(strayText === '', '聊天页按标签页与 HR ID 隔离，手动打开其他会话绝不误填');
+  await strayChat.close();
+
+  // 验证按 Esc 键顺滑关闭 AI 招呼语抽屉
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('#zdtd-panel .zd-drawer')).display === 'none', null, { timeout: 3000 });
+  check(true, 'AI 招呼语抽屉支持 Esc 快捷关闭');
 
   // [7] 自动投递模式 + 每日上限控制 + 面板收起为悬浮球
   console.log('\n[7] 自动投递模式 + 每日上限 + 折叠悬浮球 + CSV');
@@ -415,6 +428,7 @@ try {
   const stuckPos = await page.locator('#zdtd-panel').evaluate((el) => getComputedStyle(el).position);
   check(stuckPos === 'fixed' && !!stuckBox && stuckBox.y >= 96 && stuckBox.y <= 116 && stuckBox.height < 220,
     `向下滚动时工作台自动避让 BOSS 固定顶栏吸顶可见 (pos=${stuckPos}, y=${stuckBox && Math.round(stuckBox.y)}, h=${stuckBox && Math.round(stuckBox.height)})`);
+  await page.screenshot({ path: `${SCRATCH}/v3-stuck.png` });
   await page.evaluate(() => {
     document.getElementById('mock-boss-fixed-hdr')?.remove();
     window.scrollTo(0, 0);
@@ -664,25 +678,59 @@ try {
   await mp.waitForFunction(() => /账号乙/.test(document.querySelector('#zdtd-panel .zd-acc-badge')?.textContent || ''), null, { timeout: 5000 });
   check(true, '切换至「账号乙」后自动切换账号标签并隔离存储');
 
-  // [13] 展示页面一键拉黑公司（自动写入公司黑名单并即时移除卡片）
-  console.log('\n[13] 展示页面一键拉黑公司');
+  // [13] 展示页面一键拉黑公司 + 非阻塞撤销 Toast
+  console.log('\n[13] 展示页面一键拉黑公司 + 一键撤销 Toast');
   await mp.click('#zdtd-panel .zd-tab[data-tab="filters"]');
   await mp.click('#zdtd-panel .zd-rules-reset');
   await mp.click('#zdtd-panel .zd-tab[data-tab="dashboard"]');
   await mp.click('#zdtd-panel .zd-mode-seg input[value="filter"]', { force: true });
   await mp.click('#zdtd-panel .zd-start');
-  await mp.waitForFunction(() => /开始筛选/.test(document.querySelector('#zdtd-panel .zd-start')?.textContent || ''), null, { timeout: 25000 });
+  await mp.waitForFunction(() => /完成/.test(document.querySelector('#zdtd-panel .zd-status')?.textContent || ''), null, { timeout: 25000 });
   if (await mp.locator('#zdtd-panel .zd-results-wrap.is-collapsed').count()) {
     await mp.click('#zdtd-panel .zd-toggle-results');
   }
+  const progWidth = await mp.locator('#zdtd-panel .zd-progress-fill').evaluate((el) => el.style.width);
+  check(progWidth === '100%', `筛选全部完成后进度条准确填满 (${progWidth})`);
   const beforeBlockCnt = await mp.locator('#zdtd-panel .zd-item').count();
   const firstCompany = (await mp.locator('#zdtd-panel .zd-item .zd-co-name').first().textContent() || '').trim();
   await mp.locator('#zdtd-panel .zd-item button[data-act="block"]').first().click();
   await mp.waitForFunction((c) => (document.querySelector('#zdtd-panel .zd-exc-com')?.value || '').includes(c), firstCompany, { timeout: 5000 });
   const afterBlockCnt = await mp.locator('#zdtd-panel .zd-item').count();
   const excComAfter = await mp.inputValue('#zdtd-panel .zd-exc-com');
-  check(beforeBlockCnt > 0 && afterBlockCnt < beforeBlockCnt, `点击「拉黑」后立即移除「${firstCompany}」相关卡片 (${beforeBlockCnt} -> ${afterBlockCnt})`);
+  check(beforeBlockCnt >= 4 && afterBlockCnt < beforeBlockCnt, `切换至新账号「账号乙」后完整通过且拉黑立即移除「${firstCompany}」 (${beforeBlockCnt} -> ${afterBlockCnt})`);
   check(excComAfter.includes(firstCompany), `已自动将「${firstCompany}」写入公司名黑名单并持久化`);
+
+  // 点击 Toast 上的「撤销」按钮，卡片立即恢复
+  await mp.locator('#zdtd-toast-host .zd-toast-act').last().click();
+  await mp.waitForFunction((c) => !(document.querySelector('#zdtd-panel .zd-exc-com')?.value || '').includes(c), firstCompany, { timeout: 5000 });
+  const restoredCnt = await mp.locator('#zdtd-panel .zd-item').count();
+  check(restoredCnt === beforeBlockCnt, `点击 Toast「撤销」后立即还原「${firstCompany}」并恢复卡片 (${afterBlockCnt} -> ${restoredCnt})`);
+
+  // [14] 商业级细节：结果搜索/排序工具栏 + 活跃度选中态 + 防风控一键预设 + Popup 实时跨页同步
+  console.log('\n[14] 结果搜索排序 + 防风控预设 + Popup 跨页实时同步');
+  await mp.selectOption('#zdtd-panel .zd-res-sort', 'salary');
+  const topSal = (await mp.locator('#zdtd-panel .zd-item .zd-sal2').first().textContent() || '').trim();
+  check(topSal.includes('40K'), `按「薪资上限优先」排序生效，最高薪岗位置顶 (${topSal})`);
+  await mp.fill('#zdtd-panel .zd-res-search', '蓝鲸');
+  const searchedCnt = await mp.locator('#zdtd-panel .zd-item').count();
+  check(searchedCnt === 1, `结果栏关键词即时过滤生效（筛选出 ${searchedCnt} 个）`);
+  await mp.click('#zdtd-panel .zd-res-search-clr');
+  check(await mp.locator('#zdtd-panel .zd-item').count() === restoredCnt, '清空搜索后恢复全部通过卡片');
+
+  // 点击生效规则摘要胶囊直达筛选规则 Tab，验证梯队高亮与防风控预设
+  await mp.locator('#zdtd-panel .zd-rule-pills .zd-rpill').first().click();
+  check(await mp.locator('#zdtd-panel .zd-pane[data-pane="filters"].active').count() === 1, '点击生效规则胶囊直达「筛选规则」Tab');
+  check(await mp.locator('#zdtd-panel .zd-tier.is-active').count() === 1, 'HR 活跃度梯队快捷按钮具备清晰选中态');
+  await mp.click('#zdtd-panel .zd-preset-pill[data-speed-preset="safe"]');
+  check(await mp.inputValue('#zdtd-panel .zd-dmin') === '3000' && await mp.inputValue('#zdtd-panel .zd-batch-sec') === '20', '点击「保守稳健」防风控预设一键生效');
+
+  // Popup 修改薪资下限 -> BOSS 页面工作台免刷新实时同步
+  await up.reload();
+  await up.waitForSelector('#minSalaryK');
+  await up.fill('#minSalaryK', '22');
+  await up.dispatchEvent('#minSalaryK', 'change');
+  await mp.waitForFunction(() => document.querySelector('#zdtd-panel .zd-sal-min')?.value === '22', null, { timeout: 5000 });
+  check(true, 'Popup 修改筛选参数后，已打开的 BOSS 工作台实时同步无需刷新');
 
   console.log('\n页面 JS 错误：', consoleErrors.length ? consoleErrors : '无');
   check(consoleErrors.length === 0, '无页面脚本异常');

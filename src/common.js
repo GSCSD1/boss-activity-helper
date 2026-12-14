@@ -21,14 +21,14 @@
     if (/在线/.test(t)) return 0;
     if (/刚刚/.test(t)) return 1;
     if (/今日|今天|分钟前|小时前/.test(t)) return 2;
-    if (/(3|三)日内|昨日|昨天|前天/.test(t)) return 3;
-    if (/本周|(7|七)日内|(1|一)周内/.test(t)) return 4;
-    if (/(2|两|二)周内|14日内/.test(t)) return 5;
-    if (/本月|30[日天]内|(1|一)(个)?月内/.test(t)) return 6;
+    if (/(3|三)[日天]内|昨日|昨天|前天|[1-3][日天]前|[1-2][日天]内/.test(t)) return 3;
+    if (/本周|(7|七)[日天]内|(1|一)周内|[4-7][日天][前内]/.test(t)) return 4;
+    if (/(2|两|二)周内|14[日天]内|(?:[89]|1[0-4])[日天][前内]/.test(t)) return 5;
+    if (/本月|30[日天]内|(1|一)(个)?月内|(?:1[5-9]|2\d|30)[日天][前内]/.test(t)) return 6;
     if (/(2|两|二)(个)?月内/.test(t)) return 7;
     if (/(3|三)(个)?月内/.test(t)) return 8;
     if (/半年前|半年以上|很久|(1|一)年/.test(t)) return 10;
-    if (/(近)?半年(内)?/.test(t)) return 9;
+    if (/(近)?半年(内)?|[4-6](个)?月内/.test(t)) return 9;
     return UNKNOWN_RANK;
   }
 
@@ -147,8 +147,8 @@
   function createProfile(name, overrides) {
     return {
       id: 'p_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6),
-      name: name || '默认方案',
-      settings: { ...DEFAULT_PROFILE_SETTINGS, ...(overrides || {}) }
+      name: String(name || '默认方案').trim() || '默认方案',
+      settings: sanitizeSettings(overrides)
     };
   }
 
@@ -160,11 +160,14 @@
       const legacy = data.zdtd_settings || {};
       profiles = [createProfile('默认方案', legacy)];
     } else {
-      profiles = profiles.map((p, idx) => ({
-        id: p.id || ('p_mig_' + idx),
-        name: p.name || ('方案 ' + (idx + 1)),
-        settings: { ...DEFAULT_PROFILE_SETTINGS, ...(p.settings || {}) }
-      }));
+      profiles = profiles
+        .filter((p) => p && typeof p === 'object')
+        .map((p, idx) => ({
+          id: String(p.id || ('p_mig_' + idx)),
+          name: String(p.name || ('方案 ' + (idx + 1))).trim() || ('方案 ' + (idx + 1)),
+          settings: sanitizeSettings(p.settings)
+        }));
+      if (!profiles.length) profiles = [createProfile('默认方案', data.zdtd_settings || {})];
     }
     let activeProfileId = data.zdtd_active_profile;
     if (!profiles.some((p) => p.id === activeProfileId)) activeProfileId = profiles[0].id;
@@ -191,12 +194,184 @@
 
   /** 解析薪资，返回 {min,max}（单位 K/月）。日薪/时薪/面议返回 null */
   function parseSalary(desc) {
-    if (!desc) return null;
-    const m = String(desc).match(/(\d+(?:\.\d+)?)\s*-\s*(\d+(?:\.\d+)?)\s*K/i);
-    if (m) return { min: parseFloat(m[1]), max: parseFloat(m[2]) };
-    const w = String(desc).match(/(\d+(?:\.\d+)?)\s*-\s*(\d+(?:\.\d+)?)\s*万/);
-    if (w) return { min: parseFloat(w[1]) * 10, max: parseFloat(w[2]) * 10 };
+    if (!desc || isNonMonthlySalary(desc)) return null;
+    const s = String(desc);
+    const m = s.match(/(\d+(?:\.\d+)?)\s*[-~至]\s*(\d+(?:\.\d+)?)\s*[Kk千]/);
+    if (m) {
+      const a = parseFloat(m[1]);
+      const b = parseFloat(m[2]);
+      return { min: Math.min(a, b), max: Math.max(a, b) };
+    }
+    const w = s.match(/(\d+(?:\.\d+)?)\s*[-~至]\s*(\d+(?:\.\d+)?)\s*万/);
+    if (w) {
+      const a = parseFloat(w[1]) * 10;
+      const b = parseFloat(w[2]) * 10;
+      return { min: Math.min(a, b), max: Math.max(a, b) };
+    }
+    const ym = s.match(/(\d+(?:\.\d+)?)\s*[-~至]\s*(\d+(?:\.\d+)?)\s*元\s*\/\s*月/);
+    if (ym) {
+      const a = Math.round((parseFloat(ym[1]) / 1000) * 10) / 10;
+      const b = Math.round((parseFloat(ym[2]) / 1000) * 10) / 10;
+      return { min: Math.min(a, b), max: Math.max(a, b) };
+    }
     return null;
+  }
+
+  function escapeHtml(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => (
+      { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  }
+
+  function escapeRegex(s) {
+    return String(s == null ? '' : s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+
+  function sanitizeFilename(name, fallback = 'export') {
+    const cleaned = String(name || '')
+      .replace(/[\\/:*?"<>|\r\n\t]+/g, '_')
+      .replace(/\s+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .slice(0, 48);
+    return cleaned || fallback;
+  }
+
+  function getExtVersion() {
+    try {
+      if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.getManifest) {
+        return chrome.runtime.getManifest().version || '0.0.0';
+      }
+    } catch (e) { /* ignore */ }
+    return '0.0.0';
+  }
+
+  /**
+   * 清理过期和超量的活跃度/JD 缓存，防止 chrome.storage.local 配额溢出
+   */
+  function pruneCache(cacheObj, { maxEntries = 800, ttlMs = 4 * 60 * 60 * 1000, unknownTtlMs = 30 * 60 * 1000, maxJdLen = 2600, now = Date.now() } = {}) {
+    const src = cacheObj && typeof cacheObj === 'object' ? cacheObj : {};
+    const valid = [];
+    for (const [id, entry] of Object.entries(src)) {
+      if (!entry || typeof entry !== 'object') continue;
+      const t = Number(entry.t) || 0;
+      const ttl = entry.text ? ttlMs : unknownTtlMs;
+      if (now - t > ttl) continue;
+      const jd = typeof entry.jd === 'string' && entry.jd.length > maxJdLen
+        ? entry.jd.slice(0, maxJdLen)
+        : (entry.jd || '');
+      valid.push([id, { ...entry, jd, t }]);
+    }
+    if (valid.length > maxEntries) {
+      valid.sort((a, b) => b[1].t - a[1].t);
+      valid.length = maxEntries;
+    }
+    const out = {};
+    for (const [id, entry] of valid) out[id] = entry;
+    return out;
+  }
+
+  /** 清理超量历史投递去重记录（保留最近 N 条），避免本地存储无限膨胀 */
+  function pruneAppliedMap(mapObj, maxEntries = 5000) {
+    const src = mapObj && typeof mapObj === 'object' ? mapObj : {};
+    const entries = Object.entries(src);
+    if (entries.length <= maxEntries) return { ...src };
+    entries.sort((a, b) => (Number(b[1]) || 0) - (Number(a[1]) || 0));
+    const out = {};
+    for (let i = 0; i < maxEntries; i++) out[entries[i][0]] = entries[i][1];
+    return out;
+  }
+
+  /** 规范化单套方案配置，确保字段类型、上下界与互斥值始终合法 */
+  function sanitizeSettings(raw) {
+    const src = { ...DEFAULT_PROFILE_SETTINGS, ...(raw || {}) };
+    const clampInt = (val, def, min, max) => {
+      const n = Number(val);
+      if (!Number.isFinite(n)) return def;
+      let v = Math.round(n);
+      if (min != null) v = Math.max(min, v);
+      if (max != null) v = Math.min(max, v);
+      return v;
+    };
+    const filterList = (val, allowed) =>
+      Array.isArray(val) ? [...new Set(val.filter((x) => typeof x === 'string' && allowed.includes(x)))] : [];
+
+    const delayMin = clampInt(src.delayMin, DEFAULT_PROFILE_SETTINGS.delayMin, 300, 60000);
+    const delayMax = Math.max(delayMin, clampInt(src.delayMax, DEFAULT_PROFILE_SETTINGS.delayMax, 300, 120000));
+    const applyDelayMin = clampInt(src.applyDelayMin, DEFAULT_PROFILE_SETTINGS.applyDelayMin, 1000, 60000);
+    const applyDelayMax = Math.max(applyDelayMin, clampInt(src.applyDelayMax, DEFAULT_PROFILE_SETTINGS.applyDelayMax, 1000, 120000));
+
+    return {
+      ...src,
+      keyword: String(src.keyword || '').trim(),
+      city: String(src.city || '101010100'),
+      maxActiveRank: clampInt(src.maxActiveRank, DEFAULT_PROFILE_SETTINGS.maxActiveRank, 0, 10),
+      keepUnknown: Boolean(src.keepUnknown),
+      matchMode: ['fuzzy', 'exact', 'regex'].includes(src.matchMode) ? src.matchMode : 'fuzzy',
+      includeWords: String(src.includeWords || ''),
+      excludeWords: String(src.excludeWords || ''),
+      excludeCompanies: String(src.excludeCompanies || ''),
+      jdIncludeWords: String(src.jdIncludeWords || ''),
+      jdExcludeWords: String(src.jdExcludeWords || ''),
+      minSalaryK: clampInt(src.minSalaryK, 0, 0, 999),
+      maxSalaryK: clampInt(src.maxSalaryK, 0, 0, 999),
+      degrees: filterList(src.degrees, DEGREES),
+      scales: filterList(src.scales, SCALES),
+      experiences: filterList(src.experiences, EXPERIENCES),
+      excludeHunter: Boolean(src.excludeHunter),
+      useOutsourceList: Boolean(src.useOutsourceList),
+      scanJdOutsource: Boolean(src.scanJdOutsource),
+      excludeContacted: Boolean(src.excludeContacted),
+      dedupeCompany: Boolean(src.dedupeCompany),
+      maxJobs: clampInt(src.maxJobs, DEFAULT_PROFILE_SETTINGS.maxJobs, 1, 2000),
+      delayMin,
+      delayMax,
+      batchSize: clampInt(src.batchSize, DEFAULT_PROFILE_SETTINGS.batchSize, 0, 500),
+      batchCooldownSec: clampInt(src.batchCooldownSec, DEFAULT_PROFILE_SETTINGS.batchCooldownSec, 0, 600),
+      allowHtmlFallback: Boolean(src.allowHtmlFallback),
+      hideUnmatched: Boolean(src.hideUnmatched),
+      autoLoadMore: Boolean(src.autoLoadMore),
+      workMode: src.workMode === 'apply' ? 'apply' : 'filter',
+      greetingMode: ['default', 'fill', 'auto_send'].includes(src.greetingMode) ? src.greetingMode : 'default',
+      dailyApplyLimit: clampInt(src.dailyApplyLimit, DEFAULT_PROFILE_SETTINGS.dailyApplyLimit, 1, 500),
+      applyDelayMin,
+      applyDelayMax,
+      fallbackGreeting: String(src.fallbackGreeting || ''),
+      aiPreset: Object.prototype.hasOwnProperty.call(AI_PRESETS, src.aiPreset) ? src.aiPreset : 'deepseek',
+      aiBaseUrl: String(src.aiBaseUrl || '').trim(),
+      aiApiKey: String(src.aiApiKey || '').trim(),
+      aiModel: String(src.aiModel || '').trim(),
+      aiMatchEnabled: Boolean(src.aiMatchEnabled),
+      aiMatchMinScore: clampInt(src.aiMatchMinScore, DEFAULT_PROFILE_SETTINGS.aiMatchMinScore, 0, 100),
+      aiGreetingEnabled: Boolean(src.aiGreetingEnabled),
+      resumeText: String(src.resumeText || ''),
+      aiGreetingPrompt: String(src.aiGreetingPrompt || DEFAULT_GREETING_PROMPT),
+      aiMatchPrompt: String(src.aiMatchPrompt || DEFAULT_MATCH_PROMPT)
+    };
+  }
+
+  /** 将当前生效的核心筛选规则归纳为紧凑标签，便于用户在概览页一目了然 */
+  function summarizeActiveRules(settings) {
+    const s = settings || DEFAULT_PROFILE_SETTINGS;
+    const pills = [];
+    const activeShort = s.maxActiveRank === 0 ? '仅在线' : `≤${rankLabel(s.maxActiveRank).replace(/活跃$/, '')}`;
+    pills.push({ label: activeShort, tone: 'accent' });
+    if (s.minSalaryK > 0 && s.maxSalaryK > 0) pills.push({ label: `${s.minSalaryK}-${s.maxSalaryK}K`, tone: 'neutral' });
+    else if (s.minSalaryK > 0) pills.push({ label: `≥${s.minSalaryK}K`, tone: 'neutral' });
+    else if (s.maxSalaryK > 0) pills.push({ label: `≤${s.maxSalaryK}K`, tone: 'neutral' });
+    const incN = splitWords(s.includeWords).length;
+    if (incN) pills.push({ label: `含词 ${incN}`, tone: 'neutral' });
+    const excN = splitWords(s.excludeWords).length;
+    if (excN) pills.push({ label: `排词 ${excN}`, tone: 'neutral' });
+    const comN = splitWords(s.excludeCompanies).length;
+    if (comN) pills.push({ label: `黑名单 ${comN}`, tone: 'neutral' });
+    if (s.excludeHunter || s.useOutsourceList || s.scanJdOutsource) {
+      const flags = [];
+      if (s.excludeHunter) flags.push('猎头');
+      if (s.useOutsourceList || s.scanJdOutsource) flags.push('外包');
+      pills.push({ label: `拦截:${flags.join('/')}`, tone: 'warn' });
+    }
+    if (s.dedupeCompany) pills.push({ label: '去重', tone: 'neutral' });
+    if (s.aiMatchEnabled) pills.push({ label: `AI ≥${s.aiMatchMinScore}分`, tone: 'ai' });
+    return pills;
   }
 
   function renderTemplate(tpl, vars) {
@@ -204,16 +379,25 @@
   }
 
   function parseAiMatchResponse(raw) {
-    const text = String(raw || '').replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
-    const m = text.match(/\{[\s\S]*\}/);
-    if (m) {
+    const text = String(raw || '')
+      .replace(/<think>[\s\S]*?<\/think>/gi, '')
+      .replace(/```(?:json)?/gi, '')
+      .replace(/```/g, '')
+      .trim();
+    const candidates = text.match(/\{[^{}]*\}/g) || [];
+    const whole = text.match(/\{[\s\S]*\}/);
+    if (whole) candidates.unshift(whole[0]);
+    for (const c of candidates) {
       try {
-        const obj = JSON.parse(m[0]);
+        const obj = JSON.parse(c);
         const score = Number(obj.score);
         if (Number.isFinite(score)) {
-          return { score: Math.max(0, Math.min(100, Math.round(score))), reason: String(obj.reason || '').trim() };
+          return {
+            score: Math.max(0, Math.min(100, Math.round(score))),
+            reason: String(obj.reason || '').trim().slice(0, 80)
+          };
         }
-      } catch (e) { /* fallthrough */ }
+      } catch (e) { /* try next candidate */ }
     }
     const sm = text.match(/(?:score|分数|评分|匹配度)[^\d]{0,8}(\d{1,3})/i) || text.match(/\b(\d{1,3})\s*分/);
     if (sm) {
@@ -258,7 +442,13 @@
     reset: '<polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/>',
     ban: '<circle cx="12" cy="12" r="9"/><line x1="5.6" y1="5.6" x2="18.4" y2="18.4"/>',
     filter: '<polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/>',
-    cpu: '<rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><line x1="9" y1="1" x2="9" y2="4"/><line x1="15" y1="1" x2="15" y2="4"/><line x1="9" y1="20" x2="9" y2="23"/><line x1="15" y1="20" x2="15" y2="23"/><line x1="20" y1="9" x2="23" y2="9"/><line x1="20" y1="14" x2="23" y2="14"/><line x1="1" y1="9" x2="4" y2="9"/><line x1="1" y1="14" x2="4" y2="14"/>'
+    cpu: '<rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><line x1="9" y1="1" x2="9" y2="4"/><line x1="15" y1="1" x2="15" y2="4"/><line x1="9" y1="20" x2="9" y2="23"/><line x1="15" y1="20" x2="15" y2="23"/><line x1="20" y1="9" x2="23" y2="9"/><line x1="20" y1="14" x2="23" y2="14"/><line x1="1" y1="9" x2="4" y2="9"/><line x1="1" y1="14" x2="4" y2="14"/>',
+    copy: '<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
+    undo: '<polyline points="9 14 4 9 9 4"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/>',
+    zap: '<polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>',
+    user: '<path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>',
+    sort: '<line x1="11" y1="5" x2="21" y2="5"/><line x1="11" y1="12" x2="18" y2="12"/><line x1="11" y1="19" x2="15" y2="19"/><polyline points="3 8 6 5 9 8"/><line x1="6" y1="5" x2="6" y2="19"/>',
+    checkCircle: '<path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/>'
   };
 
   function icon(name, size = 15) {
@@ -404,8 +594,9 @@
     CITIES, DEGREES, SCALES, EXPERIENCES, OUTSOURCE_COMPANIES,
     AI_PRESETS, DEFAULT_GREETING_PROMPT, DEFAULT_MATCH_PROMPT,
     DEFAULT_SETTINGS: DEFAULT_PROFILE_SETTINGS, DEFAULT_PROFILE_SETTINGS,
-    createProfile, normalizeStore, todayKey,
+    createProfile, normalizeStore, sanitizeSettings, summarizeActiveRules, todayKey,
     splitWords, parseSalary, isNonMonthlySalary, renderTemplate, parseAiMatchResponse, cleanGreetingText,
+    escapeHtml, escapeRegex, sanitizeFilename, getExtVersion, pruneCache, pruneAppliedMap,
     icon, compareSemver, RULE_KEYS, extractRuleSettings, exportRulesPayload, parseImportedRules,
     extAlive, onExtInvalidated, storageGet, storageSet, storageRemove
   };

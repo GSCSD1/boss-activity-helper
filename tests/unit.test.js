@@ -186,3 +186,119 @@ test('默认筛选规则与 JSON 规则导出/导入校验', () => {
   assert.strictEqual(ZD.parseImportedRules('{bad json').ok, false);
   assert.strictEqual(ZD.parseImportedRules('{"unknown":1}').ok, false);
 });
+
+test('parseActiveRank 与 parseSalary 覆盖扩展文案格式', () => {
+  assert.strictEqual(ZD.parseActiveRank('2天前活跃'), 3);
+  assert.strictEqual(ZD.parseActiveRank('5天前活跃'), 4);
+  assert.strictEqual(ZD.parseActiveRank('10天前活跃'), 5);
+  assert.strictEqual(ZD.parseActiveRank('20天前活跃'), 6);
+  assert.strictEqual(ZD.parseActiveRank('5个月内活跃'), 9);
+
+  assert.deepStrictEqual({ ...ZD.parseSalary('8000-12000元/月') }, { min: 8, max: 12 });
+  assert.deepStrictEqual({ ...ZD.parseSalary('12~18千') }, { min: 12, max: 18 });
+  assert.deepStrictEqual({ ...ZD.parseSalary('25-15K') }, { min: 15, max: 25 });
+  assert.strictEqual(ZD.parseSalary('300元/日'), null);
+});
+
+test('compileRegex 移除 g/y 状态标志，连续调用不发生 lastIndex 抖动', () => {
+  for (let i = 0; i < 6; i++) {
+    assert.strictEqual(F.matchTerm('高级前端工程师', '/前端/gi', 'regex', false), true, `第 ${i + 1} 次应稳定命中`);
+  }
+  assert.strictEqual(ZD.escapeRegex('某某科技(北京) [研发]+'), '某某科技\\(北京\\) \\[研发\\]\\+');
+  assert.strictEqual(ZD.sanitizeFilename('C++/Rust:后端*开发?'), 'C++_Rust_后端_开发');
+  assert.strictEqual(ZD.escapeHtml('<script>"a&b\'</script>'), '&lt;script&gt;&quot;a&amp;b&#39;&lt;/script&gt;');
+});
+
+test('sanitizeSettings 与 normalizeStore 对异常/越界/损坏数据自动容错修复', () => {
+  const s = ZD.sanitizeSettings({
+    maxActiveRank: 999,
+    minSalaryK: -10,
+    delayMin: 100,
+    delayMax: 50,
+    applyDelayMin: 5000,
+    applyDelayMax: 2000,
+    matchMode: 'invalid',
+    workMode: 'hacked',
+    aiMatchMinScore: 150,
+    scales: ['20-99人', '20-99人', '非法规模'],
+    maxJobs: NaN
+  });
+  assert.strictEqual(s.maxActiveRank, 10);
+  assert.strictEqual(s.minSalaryK, 0);
+  assert.strictEqual(s.delayMin, 300);
+  assert.strictEqual(s.delayMax, 300);
+  assert.strictEqual(s.applyDelayMin, 5000);
+  assert.strictEqual(s.applyDelayMax, 5000);
+  assert.strictEqual(s.matchMode, 'fuzzy');
+  assert.strictEqual(s.workMode, 'filter');
+  assert.strictEqual(s.aiMatchMinScore, 100);
+  assert.deepStrictEqual([...s.scales], ['20-99人']);
+  assert.strictEqual(s.maxJobs, ZD.DEFAULT_PROFILE_SETTINGS.maxJobs);
+
+  const recovered = ZD.normalizeStore({ zdtd_profiles: [null, 'bad', {}], zdtd_active_profile: 'nonexistent' });
+  assert.strictEqual(recovered.profiles.length, 1);
+  assert.strictEqual(recovered.activeProfileId, recovered.profiles[0].id);
+});
+
+test('pruneCache 与 pruneAppliedMap 正确裁剪过期项、超长 JD 与超量 LRU 条目', () => {
+  const now = 1_000_000_000;
+  const raw = {
+    expiredKnown: { text: '在线', jd: 'a', t: now - 5 * 60 * 60 * 1000 },
+    expiredUnknown: { text: '', jd: '', t: now - 40 * 60 * 1000 },
+    oldValid: { text: '今日活跃', jd: 'x'.repeat(4000), t: now - 10000 },
+    newerValid: { text: '在线', jd: 'ok', t: now - 1000 },
+    newestValid: { text: '刚刚活跃', jd: 'ok2', t: now - 100 }
+  };
+  const pruned = ZD.pruneCache(raw, { maxEntries: 2, maxJdLen: 100, now });
+  assert.deepStrictEqual(Object.keys(pruned).sort(), ['newerValid', 'newestValid']);
+  const prunedAll = ZD.pruneCache(raw, { maxEntries: 10, maxJdLen: 100, now });
+  assert.strictEqual(prunedAll.oldValid.jd.length, 100);
+  assert.strictEqual('expiredKnown' in prunedAll, false);
+  assert.strictEqual('expiredUnknown' in prunedAll, false);
+
+  const applied = ZD.pruneAppliedMap({ a: 1, b: 5, c: 3, d: 2 }, 2);
+  assert.deepStrictEqual(Object.keys(applied).sort(), ['b', 'c']);
+});
+
+test('BOSS 沟通配额判定准确区分 120 次软提醒与 150 次真上限', () => {
+  const softJson = {
+    code: 1,
+    message: '开聊提醒',
+    zpData: { bizData: { chatRemindDialog: { title: '温馨提示', content: '您今天已与120位BOSS沟通，还剩30次沟通机会哦', blockLevel: 0 } } }
+  };
+  const softInfo = F.extractApplyDialogInfo(softJson);
+  assert.strictEqual(F.isHardQuotaLimit(softInfo.fullText), false);
+  assert.strictEqual(F.isSoftQuotaReminder(softInfo.fullText, softInfo), true);
+
+  const hardJson = {
+    code: 1,
+    message: '开聊提醒',
+    zpData: { bizData: { chatRemindDialog: { title: '您已达到沟通上限', content: '您今天已与150位BOSS沟通，休息一下，明天再来吧～', blockLevel: 1 } } }
+  };
+  const hardInfo = F.extractApplyDialogInfo(hardJson);
+  assert.strictEqual(F.isHardQuotaLimit(hardInfo.fullText), true);
+  assert.strictEqual(F.isSoftQuotaReminder(hardInfo.fullText, hardInfo), false);
+  assert.strictEqual(F.isHardQuotaLimit('您今天还剩0次沟通机会'), true);
+});
+
+test('sortPassedJobs 支持活跃度 / 薪资上限 / AI 评分排序，summarizeActiveRules 生成规则摘要', () => {
+  const list = [
+    { id: 'a', activeRank: 3, salary: '30-50K', aiScore: 70 },
+    { id: 'b', activeRank: 0, salary: '15-20K', aiScore: 85 },
+    { id: 'c', activeRank: 2, salary: '20-35K', aiScore: 95 }
+  ];
+  assert.deepStrictEqual([...F.sortPassedJobs(list, 'active').map((x) => x.id)], ['b', 'c', 'a']);
+  assert.deepStrictEqual([...F.sortPassedJobs(list, 'salary').map((x) => x.id)], ['a', 'c', 'b']);
+  assert.deepStrictEqual([...F.sortPassedJobs(list, 'ai').map((x) => x.id)], ['c', 'b', 'a']);
+
+  const pills = ZD.summarizeActiveRules({ ...ZD.DEFAULT_PROFILE_SETTINGS, excludeHunter: true, aiMatchEnabled: true, aiMatchMinScore: 80 });
+  assert.ok(pills.some((p) => p.label.includes('3日内')));
+  assert.ok(pills.some((p) => p.label.includes('拦截:猎头')));
+  assert.ok(pills.some((p) => p.label === 'AI ≥80分'));
+});
+
+test('parseAiMatchResponse 兼容 Markdown JSON 代码块与边界分数', () => {
+  const fenced = ZD.parseAiMatchResponse('```json\n{"score": 108, "reason": "非常匹配"}\n```');
+  assert.strictEqual(fenced.score, 100);
+  assert.strictEqual(fenced.reason, '非常匹配');
+});

@@ -11,7 +11,7 @@
       <div>
         <div class="title-row">
           <span class="title">Boss 活跃度求职助手</span>
-          <span class="ver-tag" id="verTag">v0.2.11</span>
+          <span class="ver-tag" id="verTag">v0.2.12</span>
           <button type="button" class="ver-btn" id="verBtn" title="检查 GitHub 最新版本">检查更新</button>
         </div>
         <div class="subtitle">HR 活跃度筛选 · 外包拦截 · AI 匹配投递</div>
@@ -72,10 +72,10 @@
       </div>
 
       <div class="switch-grid">
-        <label class="sw-item"><input type="checkbox" id="excludeHunter" /><span>排除猎头代招</span></label>
-        <label class="sw-item"><input type="checkbox" id="useOutsourceList" /><span>内置外包库</span></label>
-        <label class="sw-item"><input type="checkbox" id="excludeContacted" /><span>排除已沟通</span></label>
-        <label class="sw-item"><input type="checkbox" id="hideUnmatched" /><span>隐藏不符卡片</span></label>
+        <label class="sw-item"><span>排除猎头代招</span><span class="sw-ctrl"><input type="checkbox" id="excludeHunter" /><span class="sw-track"></span></span></label>
+        <label class="sw-item"><span>内置外包库</span><span class="sw-ctrl"><input type="checkbox" id="useOutsourceList" /><span class="sw-track"></span></span></label>
+        <label class="sw-item"><span>排除已沟通</span><span class="sw-ctrl"><input type="checkbox" id="excludeContacted" /><span class="sw-track"></span></span></label>
+        <label class="sw-item"><span>隐藏不符卡片</span><span class="sw-ctrl"><input type="checkbox" id="hideUnmatched" /><span class="sw-track"></span></span></label>
       </div>
     </section>
 
@@ -125,15 +125,16 @@
   <footer class="ft">
     <div class="ft-info">
       <div id="msg"></div>
-      <div class="tip">更多筛选（学历/规模/AI 打分/招呼语与日志）可在 BOSS 搜索页上方横向工作台中配置</div>
+      <div class="tip">学历 / 规模 / AI 匹配打分与实时日志可在 BOSS 页面上方工作台配置</div>
     </div>
     <div class="ft-actions">
-      <button id="current" type="button">在当前 BOSS 页启动</button>
-      <button id="go" type="button" class="primary">搜索并启动筛选</button>
+      <button id="current" type="button" class="btn">在当前 BOSS 页启动</button>
+      <button id="go" type="button" class="btn primary">搜索并启动筛选</button>
     </div>
   </footer>
 
   <script src="../src/common.js"></script>
+  <script src="../src/filters.js"></script>
   <script src="popup.js"></script>
 </body>
 </html>

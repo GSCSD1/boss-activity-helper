@@ -1,14 +1,13 @@
-// 现代横向卡片式工作台 UI 模块（零侧边栏 / 零 Emoji / 矢量图标与真实品牌头像素材）
+// 现代横向卡片式工作台 UI 模块（零侧边栏 / 零 Emoji / 商业级视觉与交互细节）
 (function (global) {
   const {
     ACTIVE_LEVELS, CITIES, DEGREES, SCALES, EXPERIENCES, OUTSOURCE_COMPANIES,
     AI_PRESETS, DEFAULT_GREETING_PROMPT, DEFAULT_MATCH_PROMPT, DEFAULT_PROFILE_SETTINGS,
-    icon, extAlive, storageSet
+    splitWords, escapeHtml, getExtVersion, icon, extAlive, storageSet
   } = global.ZD;
   const { validatePatterns } = global.ZDFilters;
 
-  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => (
-    { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const esc = escapeHtml;
 
   function assetUrl(rel) {
     try {
@@ -56,20 +55,75 @@
     ).join('');
   }
 
+  function breakdownTone(cat) {
+    const c = String(cat || '');
+    if (/活跃度/.test(c)) return 'tone-active';
+    if (/外包|猎头|代招/.test(c)) return 'tone-warn';
+    if (/AI/.test(c)) return 'tone-ai';
+    if (/黑名单|排除/.test(c)) return 'tone-danger';
+    return 'tone-neutral';
+  }
+
   function createPanelUI(callbacks) {
     let activeTab = 'dashboard';
     let logFilter = 'all';
 
     const logoSrc = assetUrl('assets/icon-48.png');
     const emptySrc = assetUrl('assets/empty-jobs.png');
-    const extVersion = (extAlive() && chrome.runtime.getManifest && chrome.runtime.getManifest().version) || '0.2.1';
+    const extVersion = getExtVersion();
     let latestUpdateVer = '';
 
-    // 底部居中横向悬浮控制栏（收起状态或向下浏览页面时自动出现，绝不做侧边栏）
+    // -------------------------------------------------------- 非阻塞式全局 Toast 容器（支持一键撤销）
+    let toastHost = document.getElementById('zdtd-toast-host');
+    if (toastHost) toastHost.remove();
+    toastHost = document.createElement('div');
+    toastHost.id = 'zdtd-toast-host';
+    toastHost.setAttribute('aria-live', 'polite');
+    document.body.appendChild(toastHost);
+
+    function showToast(message, { tone = 'info', duration, actionLabel = '', onAction = null } = {}) {
+      if (!toastHost || !message) return;
+      const ttl = duration != null ? duration : (actionLabel ? 5000 : 2600);
+      // 最多同时保留 2 条，避免堆积遮挡界面
+      while (toastHost.children.length >= 2) toastHost.firstElementChild.remove();
+      const item = document.createElement('div');
+      item.className = `zd-toast zd-toast-${tone}`;
+      item.innerHTML = `
+        <span class="zd-toast-dot"></span>
+        <span class="zd-toast-msg">${esc(message)}</span>
+        ${actionLabel ? `<button type="button" class="zd-toast-act">${icon('undo', 12)}<span>${esc(actionLabel)}</span></button>` : ''}
+        <button type="button" class="zd-toast-x" aria-label="关闭">${icon('close', 12)}</button>
+      `;
+      let timer = null;
+      const dismiss = () => {
+        clearTimeout(timer);
+        item.classList.remove('is-in');
+        setTimeout(() => item.remove(), 220);
+      };
+      const startTimer = () => {
+        clearTimeout(timer);
+        timer = setTimeout(dismiss, ttl);
+      };
+      item.addEventListener('mouseenter', () => clearTimeout(timer));
+      item.addEventListener('mouseleave', startTimer);
+      item.querySelector('.zd-toast-x').onclick = dismiss;
+      const actBtn = item.querySelector('.zd-toast-act');
+      if (actBtn && onAction) {
+        actBtn.onclick = () => {
+          dismiss();
+          try { onAction(); } catch (e) { /* ignore */ }
+        };
+      }
+      toastHost.appendChild(item);
+      requestAnimationFrame(() => item.classList.add('is-in'));
+      startTimer();
+    }
+
+    // -------------------------------------------------------- 底部居中横向悬浮控制栏
     const pill = document.createElement('div');
     pill.id = 'zdtd-pill';
     pill.setAttribute('role', 'group');
-    pill.title = '点击回到工作台';
+    pill.title = '点击展开工作台';
     pill.innerHTML = `
       <span class="zd-pill-brand">
         <img class="zd-pill-img" src="${esc(logoSrc)}" alt="" />
@@ -89,7 +143,7 @@
     if (pillImg) pillImg.addEventListener('error', () => { pillImg.style.display = 'none'; });
     document.body.appendChild(pill);
 
-    // 主横向卡片工作台
+    // -------------------------------------------------------- 主横向卡片工作台
     const panel = document.createElement('div');
     panel.id = 'zdtd-panel';
 
@@ -113,20 +167,21 @@
               <span class="zd-title">Boss 活跃度工作台</span>
               <span class="zd-ver">v${esc(extVersion)}</span>
               <button type="button" class="zd-check-update" title="检查 GitHub 最新版本">${icon('reset', 11)}<span class="zd-check-update-txt">检查更新</span></button>
+              <span class="zd-head-acc" style="display:none">${icon('user', 11)}<span class="zd-head-acc-name"></span></span>
             </div>
           </div>
 
           <div class="zd-tabs" role="tablist">
-            <button type="button" class="zd-tab active" data-tab="dashboard">${icon('dashboard', 14)}<span>概览</span></button>
-            <button type="button" class="zd-tab" data-tab="filters">${icon('sliders', 14)}<span>筛选规则</span></button>
-            <button type="button" class="zd-tab" data-tab="ai">${icon('sparkles', 14)}<span>投递与 AI</span></button>
-            <button type="button" class="zd-tab" data-tab="logs">${icon('terminal', 14)}<span>数据日志</span></button>
+            <button type="button" class="zd-tab active" role="tab" aria-selected="true" data-tab="dashboard">${icon('dashboard', 14)}<span>概览</span></button>
+            <button type="button" class="zd-tab" role="tab" aria-selected="false" data-tab="filters">${icon('sliders', 14)}<span>筛选规则</span></button>
+            <button type="button" class="zd-tab" role="tab" aria-selected="false" data-tab="ai">${icon('sparkles', 14)}<span>投递与 AI</span><i class="zd-tab-dot zd-ai-dot" style="display:none" title="AI 能力已启用"></i></button>
+            <button type="button" class="zd-tab" role="tab" aria-selected="false" data-tab="logs">${icon('terminal', 14)}<span>数据日志</span></button>
           </div>
 
           <div class="zd-head-right">
             <div class="zd-profile-bar">
               <span class="zd-prof-lbl">${icon('layers', 13)}<span>方案</span></span>
-              <select class="zd-profile-sel" title="切换筛选配置方案"></select>
+              <select class="zd-profile-sel" title="切换筛选配置方案" aria-label="切换筛选配置方案"></select>
               <button type="button" class="zd-prof-btn zd-prof-add" title="新建方案">${icon('plus', 13)}</button>
               <button type="button" class="zd-prof-btn zd-prof-ren" title="重命名当前方案">${icon('edit', 13)}</button>
               <button type="button" class="zd-prof-btn zd-prof-del" title="删除当前方案">${icon('trash', 13)}</button>
@@ -138,7 +193,7 @@
 
       <div class="zd-body">
         <!-- TAB 1: 横向概览工作台 -->
-        <div class="zd-pane active" data-pane="dashboard">
+        <div class="zd-pane active" role="tabpanel" data-pane="dashboard">
           <!-- GitHub 版本更新提示条 -->
           <div class="zd-update-bar" style="display:none">
             <div class="zd-upd-left">
@@ -157,7 +212,7 @@
             <div class="zd-cmd-search">
               <span class="zd-inp-ico">${icon('search', 15)}</span>
               <input class="zd-kw" placeholder="输入目标岗位，如：前端开发 / 产品经理" />
-              <select class="zd-city" title="选择城市">${cityOpts}</select>
+              <select class="zd-city" title="选择城市" aria-label="选择城市">${cityOpts}</select>
               <button type="button" class="zd-btn zd-ghost zd-search">搜索职位</button>
             </div>
 
@@ -165,12 +220,12 @@
 
             <div class="zd-cmd-active">
               <span class="zd-qa-lbl">${icon('activity', 14)}<span>活跃度</span></span>
-              <select class="zd-active-quick">${activeOpts}</select>
+              <select class="zd-active-quick" aria-label="HR 活跃度快速选择">${activeOpts}</select>
             </div>
 
             <div class="zd-mode-seg">
               <label class="zd-seg-opt"><input type="radio" name="zd_work_mode" value="filter" /><span>${icon('filter', 13)}仅筛选</span></label>
-              <label class="zd-seg-opt"><input type="radio" name="zd_work_mode" value="apply" /><span>${icon('send', 13)}筛选并投递</span></label>
+              <label class="zd-seg-opt zd-seg-apply"><input type="radio" name="zd_work_mode" value="apply" /><span>${icon('send', 13)}筛选并投递</span></label>
             </div>
 
             <div class="zd-cmd-actions">
@@ -187,19 +242,22 @@
           <div class="zd-dash-metrics">
             <div class="zd-cards4">
               <div class="zd-stat-card">
-                <div class="zd-stat-top"><span class="zd-stat-lbl">已采集职位</span><span class="zd-stat-ico">${icon('briefcase', 14)}</span></div>
+                <div class="zd-stat-top"><span class="zd-stat-lbl">已采集职位</span><span class="zd-stat-ico">${icon('briefcase', 13)}</span></div>
                 <div class="zd-stat-num zd-st-total">0</div>
               </div>
               <div class="zd-stat-card ok">
-                <div class="zd-stat-top"><span class="zd-stat-lbl">通过筛选</span><span class="zd-stat-ico">${icon('check', 14)}</span></div>
-                <div class="zd-stat-num zd-st-pass">0</div>
+                <div class="zd-stat-top"><span class="zd-stat-lbl">通过筛选</span><span class="zd-stat-ico">${icon('check', 13)}</span></div>
+                <div class="zd-stat-val-row">
+                  <div class="zd-stat-num zd-st-pass">0</div>
+                  <span class="zd-pass-rate" style="display:none"></span>
+                </div>
               </div>
               <div class="zd-stat-card muted">
-                <div class="zd-stat-top"><span class="zd-stat-lbl">规则筛除</span><span class="zd-stat-ico">${icon('shield', 14)}</span></div>
+                <div class="zd-stat-top"><span class="zd-stat-lbl">规则筛除</span><span class="zd-stat-ico">${icon('shield', 13)}</span></div>
                 <div class="zd-stat-num zd-st-fail">0</div>
               </div>
               <div class="zd-stat-card accent">
-                <div class="zd-stat-top"><span class="zd-stat-lbl">今日投递</span><span class="zd-stat-ico">${icon('send', 14)}</span></div>
+                <div class="zd-stat-top"><span class="zd-stat-lbl">今日投递</span><span class="zd-stat-ico">${icon('send', 13)}</span></div>
                 <div class="zd-stat-val-row">
                   <div class="zd-stat-num zd-st-applied">0/50</div>
                   <button type="button" class="zd-mini-reset zd-reset-daily" title="手动清零今日投递计数（保留已投岗位去重）">${icon('reset', 11)}<span>清零</span></button>
@@ -209,24 +267,46 @@
 
             <div class="zd-progress-wrap">
               <div class="zd-progress-head">
-                <span class="zd-status">就绪：设定条件后点击「开始筛选」，将逐一核验 HR 活跃度</span>
+                <span class="zd-status" aria-live="polite">就绪：设定条件后点击「开始筛选」，将逐一核验 HR 活跃度</span>
                 <div class="zd-progress-right">
                   <span class="zd-res-badge">符合 <strong class="zd-res-cnt">0 个</strong></span>
                   <button type="button" class="zd-mini-reset zd-toggle-results" title="展开或收起插件结果卡片（默认直接复用下方 BOSS 原生列表）">展开卡片</button>
                 </div>
               </div>
               <div class="zd-progress-bar"><div class="zd-progress-fill"></div></div>
+              <div class="zd-rule-pills" title="当前生效规则，点击快速调整"></div>
             </div>
           </div>
 
           <!-- 可折叠横向多列职位卡片网格（默认收起，直接浏览下方 BOSS 原生列表与详情） -->
           <div class="zd-results-wrap is-collapsed">
+            <div class="zd-res-toolbar" style="display:none">
+              <div class="zd-res-search-box">
+                <span class="zd-res-search-ico">${icon('search', 13)}</span>
+                <input class="zd-res-search" placeholder="在已通过职位中筛选：职位 / 公司 / 城市 / 技能…" />
+                <button type="button" class="zd-res-search-clr" title="清空搜索" style="display:none">${icon('close', 11)}</button>
+              </div>
+              <div class="zd-res-tools-right">
+                <label class="zd-res-toggle-chip">
+                  <input type="checkbox" class="zd-res-unapplied" />
+                  <span>仅看未投递</span>
+                </label>
+                <div class="zd-res-sort-wrap">
+                  ${icon('sort', 13)}
+                  <select class="zd-res-sort" aria-label="排序方式">
+                    <option value="active">活跃度优先</option>
+                    <option value="salary">薪资上限优先</option>
+                    <option value="ai">AI 评分优先</option>
+                  </select>
+                </div>
+              </div>
+            </div>
             <div class="zd-results"></div>
           </div>
         </div>
 
         <!-- TAB 2: 筛选规则（横向 Bento 卡片网格） -->
-        <div class="zd-pane" data-pane="filters">
+        <div class="zd-pane" role="tabpanel" data-pane="filters">
           <div class="zd-rules-bar">
             <div class="zd-rules-bar-left">
               <span class="zd-rules-bar-title">${icon('sliders', 13)}<span>规则配置管理</span></span>
@@ -284,12 +364,18 @@
               </div>
               <div class="zd-hint zd-match-hint">模糊包含：职位/公司/JD 包含任意关键词即命中</div>
               <div class="zd-regex-err" style="display:none"></div>
-              <label class="zd-fld" style="margin-top:8px"><span>职位名包含（白名单）</span>
-                <input class="zd-inc" placeholder="如：前端,React,Vue" /></label>
-              <label class="zd-fld"><span>职位名排除（黑名单）</span>
-                <input class="zd-exc" placeholder="如：实习,销售,兼职,驻场" /></label>
-              <label class="zd-fld"><span>公司名排除（黑名单）</span>
-                <input class="zd-exc-com" placeholder="如：某某科技,某某人力" /></label>
+              <label class="zd-fld" style="margin-top:8px">
+                <span class="zd-fld-hd"><span>职位名包含（白名单）</span><span class="zd-fld-meta" data-meta-for=".zd-inc"></span></span>
+                <input class="zd-inc" placeholder="如：前端,React,Vue" />
+              </label>
+              <label class="zd-fld">
+                <span class="zd-fld-hd"><span>职位名排除（黑名单）</span><span class="zd-fld-meta" data-meta-for=".zd-exc"></span></span>
+                <input class="zd-exc" placeholder="如：实习,销售,兼职,驻场" />
+              </label>
+              <label class="zd-fld">
+                <span class="zd-fld-hd"><span>公司名排除（黑名单）</span><span class="zd-fld-meta" data-meta-for=".zd-exc-com"></span></span>
+                <input class="zd-exc-com" placeholder="如：某某科技,某某人力" />
+              </label>
             </div>
 
             <div class="zd-group">
@@ -300,10 +386,14 @@
                   <div class="zd-group-sub">拉取职位详情后深度核验</div>
                 </div>
               </div>
-              <label class="zd-fld"><span>JD 正文包含（白名单）</span>
-                <input class="zd-jd-inc" placeholder="如：TypeScript,Vue3" /></label>
-              <label class="zd-fld"><span>JD 正文排除（黑名单）</span>
-                <input class="zd-jd-exc" placeholder="如：大小周,出差,接受加班" /></label>
+              <label class="zd-fld">
+                <span class="zd-fld-hd"><span>JD 正文包含（白名单）</span><span class="zd-fld-meta" data-meta-for=".zd-jd-inc"></span></span>
+                <input class="zd-jd-inc" placeholder="如：TypeScript,Vue3" />
+              </label>
+              <label class="zd-fld">
+                <span class="zd-fld-hd"><span>JD 正文排除（黑名单）</span><span class="zd-fld-meta" data-meta-for=".zd-jd-exc"></span></span>
+                <input class="zd-jd-exc" placeholder="如：大小周,出差,接受加班" />
+              </label>
               <div class="zd-switch-list">
                 <label class="zd-switch-row">
                   <span>排除猎头 / 代招岗位</span>
@@ -337,22 +427,32 @@
                 <span class="zd-group-ico">${icon('briefcase', 15)}</span>
                 <div>
                   <div class="zd-group-title">薪资、学历、规模与经验要求</div>
-                  <div class="zd-group-sub">多选标签留空表示不限制</div>
+                  <div class="zd-group-sub">多选标签留空表示不限制，支持一键清空</div>
                 </div>
               </div>
               <div class="zd-bento-grid2">
                 <div>
                   <div class="zd-row">
-                    <label class="zd-inline-lbl">薪资上限 ≥</label><input class="zd-sal-min" type="number" min="0" style="width:64px" /> <span class="zd-unit">K</span>
-                    <label class="zd-inline-lbl" style="margin-left:10px">下限 ≤</label><input class="zd-sal-max" type="number" min="0" style="width:64px" /> <span class="zd-unit">K</span>
+                    <label class="zd-inline-lbl">薪资上限 ≥</label><input class="zd-sal-min" type="number" min="0" style="width:68px" /> <span class="zd-unit">K</span>
+                    <label class="zd-inline-lbl" style="margin-left:10px">下限 ≤</label><input class="zd-sal-max" type="number" min="0" style="width:68px" /> <span class="zd-unit">K</span>
                   </div>
-                  <div class="zd-sub-lbl">学历要求</div>
+                  <div class="zd-sal-warn" style="display:none"></div>
+                  <div class="zd-sub-lbl-row">
+                    <span class="zd-sub-lbl">学历要求 <em class="zd-chip-cnt" data-cnt="zd-deg">不限</em></span>
+                    <button type="button" class="zd-link-clr" data-clr-chips="zd-deg" style="display:none">清空</button>
+                  </div>
                   <div class="zd-chips">${chipGroupHtml('zd-deg', DEGREES)}</div>
                 </div>
                 <div>
-                  <div class="zd-sub-lbl" style="margin-top:0">公司规模</div>
+                  <div class="zd-sub-lbl-row" style="margin-top:0">
+                    <span class="zd-sub-lbl" style="margin:0">公司规模 <em class="zd-chip-cnt" data-cnt="zd-scale">不限</em></span>
+                    <button type="button" class="zd-link-clr" data-clr-chips="zd-scale" style="display:none">清空</button>
+                  </div>
                   <div class="zd-chips">${chipGroupHtml('zd-scale', SCALES)}</div>
-                  <div class="zd-sub-lbl">工作经验</div>
+                  <div class="zd-sub-lbl-row">
+                    <span class="zd-sub-lbl">工作经验 <em class="zd-chip-cnt" data-cnt="zd-exp">不限</em></span>
+                    <button type="button" class="zd-link-clr" data-clr-chips="zd-exp" style="display:none">清空</button>
+                  </div>
                   <div class="zd-chips">${chipGroupHtml('zd-exp', EXPERIENCES)}</div>
                 </div>
               </div>
@@ -360,22 +460,27 @@
 
             <div class="zd-group">
               <div class="zd-group-hd">
-                <span class="zd-group-ico">${icon('sliders', 15)}</span>
+                <span class="zd-group-ico">${icon('zap', 15)}</span>
                 <div>
-                  <div class="zd-group-title">抓取节奏与显示</div>
-                  <div class="zd-group-sub">控制请求频率以降低风控概率</div>
+                  <div class="zd-group-title">抓取节奏与防风控</div>
+                  <div class="zd-group-sub">一键切换策略或手动微调频率</div>
                 </div>
               </div>
+              <div class="zd-preset-row">
+                <button type="button" class="zd-preset-pill" data-speed-preset="safe" title="间隔 3~5.5s，每 10 次冷却 20s">保守稳健</button>
+                <button type="button" class="zd-preset-pill" data-speed-preset="balanced" title="间隔 2.2~4.2s，每 15 次冷却 15s">均衡推荐</button>
+                <button type="button" class="zd-preset-pill" data-speed-preset="online" title="切为仅在线直筛，0 详情请求零风控">仅在线直筛</button>
+              </div>
               <div class="zd-row">
-                <label class="zd-inline-lbl">本轮最多检查</label><input class="zd-max" type="number" min="1" style="width:62px" /><span class="zd-unit">个</span>
+                <label class="zd-inline-lbl">本轮最多检查</label><input class="zd-max" type="number" min="1" style="width:66px" /><span class="zd-unit">个</span>
               </div>
               <div class="zd-row">
                 <label class="zd-inline-lbl">请求间隔</label>
-                <input class="zd-dmin" type="number" min="300" style="width:64px" /><span class="zd-unit">~</span><input class="zd-dmax" type="number" min="300" style="width:64px" /><span class="zd-unit">ms</span>
+                <input class="zd-dmin" type="number" min="300" style="width:66px" /><span class="zd-unit">~</span><input class="zd-dmax" type="number" min="300" style="width:66px" /><span class="zd-unit">ms</span>
               </div>
               <div class="zd-row">
-                <label class="zd-inline-lbl">每</label><input class="zd-batch-size" type="number" min="0" style="width:52px" /><span class="zd-unit">次冷却</span>
-                <input class="zd-batch-sec" type="number" min="0" style="width:52px" /><span class="zd-unit">秒 (0=关闭)</span>
+                <label class="zd-inline-lbl">每</label><input class="zd-batch-size" type="number" min="0" style="width:54px" /><span class="zd-unit">次冷却</span>
+                <input class="zd-batch-sec" type="number" min="0" style="width:54px" /><span class="zd-unit">秒 (0=关)</span>
               </div>
               <div class="zd-switch-list">
                 <label class="zd-switch-row">
@@ -396,7 +501,7 @@
         </div>
 
         <!-- TAB 3: 投递 & AI（横向双栏卡片布局） -->
-        <div class="zd-pane" data-pane="ai">
+        <div class="zd-pane" role="tabpanel" data-pane="ai">
           <div class="zd-bento-grid2">
             <div class="zd-col-stack">
               <div class="zd-group">
@@ -415,9 +520,9 @@
                   </select>
                 </label>
                 <div class="zd-row">
-                  <label class="zd-inline-lbl">每日上限</label><input class="zd-daily-limit" type="number" min="1" max="300" style="width:60px" /><span class="zd-unit">个</span>
+                  <label class="zd-inline-lbl">每日上限</label><input class="zd-daily-limit" type="number" min="1" max="500" style="width:62px" /><span class="zd-unit">个</span>
                   <label class="zd-inline-lbl" style="margin-left:8px">投递间隔</label>
-                  <input class="zd-amin" type="number" min="1000" style="width:66px" /><span class="zd-unit">~</span><input class="zd-amax" type="number" min="1000" style="width:66px" /><span class="zd-unit">ms</span>
+                  <input class="zd-amin" type="number" min="1000" style="width:68px" /><span class="zd-unit">~</span><input class="zd-amax" type="number" min="1000" style="width:68px" /><span class="zd-unit">ms</span>
                 </div>
                 <div class="zd-apply-counter-bar">
                   <span class="zd-ac-info"><span class="zd-acc-badge" style="display:none"></span>今日已投 <strong class="zd-ai-today-cnt">0</strong> 个 · 历史去重 <strong class="zd-applied-total">0</strong> 个</span>
@@ -426,19 +531,23 @@
                     <button type="button" class="zd-mini-reset zd-clear-applied-2" title="清零今日计数并清空已投岗位去重记录">清空记录</button>
                   </div>
                 </div>
-                <div class="zd-hint" style="margin:-2px 0 8px">多账号已自动按当前登录 BOSS 账号隔离计数与去重；如需多号同时并行投，建议使用 Chrome 多配置文件（右上角头像 → 添加）或 Chrome + Edge 并开，再用规则导出/导入一键同步配置。</div>
-                <label class="zd-fld"><span>兜底招呼语（AI 关闭或调用失败时使用）</span>
+                <div class="zd-hint" style="margin:-2px 0 8px">多账号已自动按当前登录 BOSS 账号隔离计数与去重；多号并行投建议使用 Chrome 多配置文件并通过规则导入/导出同步配置。</div>
+                <label class="zd-fld">
+                  <span class="zd-fld-hd"><span>兜底招呼语（AI 关闭或调用失败时使用）</span><span class="zd-char-cnt zd-fb-cnt">0 字</span></span>
                   <textarea class="zd-fallback-greet" rows="2" placeholder="输入通用开场白..."></textarea>
                 </label>
               </div>
 
               <div class="zd-group">
-                <div class="zd-group-hd">
-                  <span class="zd-group-ico">${icon('cpu', 15)}</span>
-                  <div>
-                    <div class="zd-group-title">大模型接口配置</div>
-                    <div class="zd-group-sub">OpenAI 兼容格式，API Key 仅保存在本机</div>
+                <div class="zd-group-hd zd-group-hd-split">
+                  <div class="zd-group-hd-l">
+                    <span class="zd-group-ico">${icon('cpu', 15)}</span>
+                    <div>
+                      <div class="zd-group-title">大模型接口配置</div>
+                      <div class="zd-group-sub">OpenAI 兼容格式，API Key 仅保存在本机</div>
+                    </div>
                   </div>
+                  <span class="zd-ai-state-pill">未配置密钥</span>
                 </div>
                 <div class="zd-bento-grid2" style="gap:8px">
                   <label class="zd-fld"><span>服务预设</span>
@@ -470,15 +579,17 @@
                   <div class="zd-group-sub">结合个人履历与职位 JD 实时打分并撰写话术</div>
                 </div>
               </div>
-              <div class="zd-switch-list" style="margin-bottom:8px">
-                <div class="zd-switch-row" style="cursor:default">
-                  <label class="zd-switch-row" style="flex:1">
-                    <span>启用 AI 匹配度筛选</span>
-                    <span class="zd-switch"><input type="checkbox" class="zd-ai-match" /><span class="zd-slider"></span></span>
-                  </label>
-                  <div class="zd-row" style="margin:0;gap:5px">
-                    <label class="zd-inline-lbl">最低分</label>
-                    <input class="zd-ai-score" type="number" min="0" max="100" style="width:54px;height:28px" />
+              <div class="zd-switch-list zd-ai-switches">
+                <label class="zd-switch-row">
+                  <span>启用 AI 匹配度筛选（低于阈值自动筛除）</span>
+                  <span class="zd-switch"><input type="checkbox" class="zd-ai-match" /><span class="zd-slider"></span></span>
+                </label>
+                <div class="zd-score-row">
+                  <span class="zd-inline-lbl">最低匹配分阈值</span>
+                  <input type="range" class="zd-ai-score-range" min="0" max="100" step="5" value="70" />
+                  <div class="zd-score-num-wrap">
+                    <input class="zd-ai-score" type="number" min="0" max="100" />
+                    <span class="zd-unit">分</span>
                   </div>
                 </div>
                 <label class="zd-switch-row">
@@ -486,8 +597,8 @@
                   <span class="zd-switch"><input type="checkbox" class="zd-ai-greet" /><span class="zd-slider"></span></span>
                 </label>
               </div>
-              <label class="zd-fld" style="flex:1;display:flex;flex-direction:column">
-                <span>个人简历 / 核心亮点</span>
+              <label class="zd-fld" style="flex:1;display:flex;flex-direction:column;margin-top:8px">
+                <span class="zd-fld-hd"><span>个人简历 / 核心亮点</span><span class="zd-char-cnt zd-resume-cnt">0 字 · 建议 150~600 字</span></span>
                 <textarea class="zd-resume" rows="6" style="flex:1;min-height:110px" placeholder="例如：5 年前端架构与中台研发经验，主导 Vue3 + TypeScript 重构，首屏渲染耗时降低 45%..."></textarea>
               </label>
               <details class="zd-mini-details">
@@ -505,7 +616,7 @@
         </div>
 
         <!-- TAB 4: 数据统计与日志（横向左统计 + 右日志） -->
-        <div class="zd-pane" data-pane="logs">
+        <div class="zd-pane" role="tabpanel" data-pane="logs">
           <div class="zd-logs-layout">
             <div class="zd-group" style="display:flex;flex-direction:column;justify-content:space-between">
               <div>
@@ -528,13 +639,16 @@
             <div class="zd-group" style="display:flex;flex-direction:column">
               <div class="zd-log-top">
                 <div class="zd-group-title" style="margin:0">实时运行日志</div>
-                <div class="zd-log-filters">
-                  <button type="button" class="zd-lf active" data-lf="all">全部</button>
-                  <button type="button" class="zd-lf" data-lf="pass">通过</button>
-                  <button type="button" class="zd-lf" data-lf="fail">筛除</button>
-                  <button type="button" class="zd-lf" data-lf="apply">投递</button>
-                  <button type="button" class="zd-lf" data-lf="ai">AI</button>
-                  <button type="button" class="zd-lf" data-lf="warn">警告</button>
+                <div class="zd-log-top-right">
+                  <div class="zd-log-filters">
+                    <button type="button" class="zd-lf active" data-lf="all">全部 <span class="zd-lf-n"></span></button>
+                    <button type="button" class="zd-lf" data-lf="pass">通过 <span class="zd-lf-n"></span></button>
+                    <button type="button" class="zd-lf" data-lf="fail">筛除 <span class="zd-lf-n"></span></button>
+                    <button type="button" class="zd-lf" data-lf="apply">投递 <span class="zd-lf-n"></span></button>
+                    <button type="button" class="zd-lf" data-lf="ai">AI <span class="zd-lf-n"></span></button>
+                    <button type="button" class="zd-lf" data-lf="warn">警告 <span class="zd-lf-n"></span></button>
+                  </div>
+                  <button type="button" class="zd-mini-reset zd-copy-logs" title="复制当前日志到剪贴板">${icon('copy', 11)}<span>复制</span></button>
                 </div>
               </div>
               <div class="zd-logs"></div>
@@ -544,16 +658,20 @@
       </div>
 
       <!-- AI 招呼语预览模态浮层 -->
-      <div class="zd-drawer" style="display:none">
+      <div class="zd-drawer" style="display:none" role="dialog" aria-modal="true" aria-label="AI 招呼语预览">
         <div class="zd-drawer-card">
           <div class="zd-drawer-hd">
             <span class="zd-drawer-title-wrap">${icon('sparkles', 15)}<span class="zd-drawer-title">AI 招呼语</span></span>
-            <button type="button" class="zd-icon-btn zd-drawer-close" title="关闭">${icon('close', 14)}</button>
+            <button type="button" class="zd-icon-btn zd-drawer-close" title="关闭 (Esc)">${icon('close', 14)}</button>
           </div>
           <textarea class="zd-drawer-text" rows="5"></textarea>
+          <div class="zd-drawer-meta">
+            <span class="zd-drawer-cnt">0 字 · 建议 60~120 字</span>
+            <span class="zd-drawer-tip">按 Esc 或点击空白处可关闭</span>
+          </div>
           <div class="zd-row zd-btns" style="margin-top:10px;margin-bottom:0">
-            <button type="button" class="zd-btn zd-drawer-regen">重新生成</button>
-            <button type="button" class="zd-btn zd-drawer-copy">复制内容</button>
+            <button type="button" class="zd-btn zd-drawer-regen">${icon('reset', 13)}<span>重新生成</span></button>
+            <button type="button" class="zd-btn zd-drawer-copy">${icon('copy', 13)}<span>复制内容</span></button>
             <button type="button" class="zd-btn zd-primary zd-drawer-chat">${icon('send', 13)}<span>带入聊天窗口</span></button>
           </div>
         </div>
@@ -574,7 +692,6 @@
     slot.appendChild(panel);
 
     function mountPanelInFlow() {
-      // 优先插在 BOSS 主职位区域正上方（确保位于 BOSS 顶部搜索栏 + 筛选条整体容器之外，不拆散原页顶栏）
       const beforeSelectors = ['.page-jobs-main', '.search-job-result', '.job-list-container', '.rec-job-list', '.job-list-box'];
       for (const sel of beforeSelectors) {
         const anchor = document.querySelector(sel);
@@ -605,12 +722,12 @@
 
     function measureBossStickyTop() {
       let maxBottom = 0;
-      const sels = 'body > *, #wrap > *, #wrap > * > *, #main > *, #main > * > *, header, #header, [class*="header"], [class*="search"], [class*="condition"], [class*="filter"], [class*="fixed"], [class*="sticky"]';
+      const sels = 'body > *, #wrap > *, #main > *, header, #header, .job-search-wrapper, .search-condition-wrapper, .condition-wrap, .filter-box, [class*="fixed"], [class*="sticky"]';
       const nodes = document.querySelectorAll(sels);
       const minW = Math.max(360, window.innerWidth * 0.45);
       for (const el of nodes) {
-        if (!el || el === slot || el === panel || el === pill) continue;
-        if (el.closest && el.closest('#zdtd-slot, #zdtd-panel, #zdtd-pill')) continue;
+        if (!el || el === slot || el === panel || el === pill || el === toastHost) continue;
+        if (el.closest && el.closest('#zdtd-slot, #zdtd-panel, #zdtd-pill, #zdtd-toast-host')) continue;
         if (el.contains && (el.contains(slot) || el.contains(panel))) continue;
         const st = getComputedStyle(el);
         if (st.position !== 'fixed' && st.position !== 'sticky') continue;
@@ -687,10 +804,14 @@
     }
     $('.zd-toggle-results').onclick = () => setResultsExpanded(!resultsExpanded);
 
-    // -------------------------------------------------------- Tab 切换
+    // -------------------------------------------------------- Tab 切换与日志过滤
     function switchTab(name) {
       activeTab = name;
-      $$('.zd-tab').forEach((b) => b.classList.toggle('active', b.dataset.tab === name));
+      $$('.zd-tab').forEach((b) => {
+        const on = b.dataset.tab === name;
+        b.classList.toggle('active', on);
+        b.setAttribute('aria-selected', on ? 'true' : 'false');
+      });
       $$('.zd-pane').forEach((p) => p.classList.toggle('active', p.dataset.pane === name));
     }
     $$('.zd-tab').forEach((b) => { b.onclick = () => switchTab(b.dataset.tab); });
@@ -702,8 +823,9 @@
         callbacks.onLogFilterChange && callbacks.onLogFilterChange();
       };
     });
+    $('.zd-copy-logs').onclick = () => callbacks.onCopyLogs && callbacks.onCopyLogs(logFilter);
 
-    // -------------------------------------------------------- 辅助控件
+    // -------------------------------------------------------- 辅助控件与微交互状态同步
     function ensureCityOption(code) {
       const sel = $('.zd-city');
       if (!code || !sel) return;
@@ -714,6 +836,86 @@
         sel.appendChild(opt);
       }
       sel.value = code;
+    }
+
+    function syncActiveTierVisual(rank) {
+      const r = String(rank);
+      $$('.zd-tier[data-rank]').forEach((btn) => {
+        btn.classList.toggle('is-active', btn.dataset.rank === r);
+      });
+    }
+
+    function refreshFieldMeta() {
+      // 关键词词条计数
+      ['.zd-inc', '.zd-exc', '.zd-exc-com', '.zd-jd-inc', '.zd-jd-exc'].forEach((sel) => {
+        const inp = $(sel);
+        const badge = panel.querySelector(`.zd-fld-meta[data-meta-for="${sel}"]`);
+        if (!inp || !badge) return;
+        const n = splitWords(inp.value).length;
+        badge.textContent = n ? `${n} 项` : '';
+        badge.classList.toggle('has-val', n > 0);
+      });
+      // 多选标签计数 & 清空按钮
+      ['zd-deg', 'zd-scale', 'zd-exp'].forEach((cls) => {
+        const n = $$('.' + cls).filter((el) => el.checked).length;
+        const cntEl = panel.querySelector(`.zd-chip-cnt[data-cnt="${cls}"]`);
+        const clrBtn = panel.querySelector(`.zd-link-clr[data-clr-chips="${cls}"]`);
+        if (cntEl) cntEl.textContent = n ? `已选 ${n} 项` : '不限';
+        if (clrBtn) clrBtn.style.display = n ? 'inline' : 'none';
+      });
+      // 薪资区间合理性校验
+      const salMin = Number($('.zd-sal-min').value) || 0;
+      const salMax = Number($('.zd-sal-max').value) || 0;
+      const salWarn = $('.zd-sal-warn');
+      if (salWarn) {
+        if (salMin > 0 && salMax > 0 && salMin > salMax) {
+          salWarn.style.display = 'block';
+          salWarn.textContent = `提示：薪资上限要求 (${salMin}K) 高于下限限制 (${salMax}K)，可能排除了部分正常区间岗位。`;
+        } else {
+          salWarn.style.display = 'none';
+        }
+      }
+      // 字数统计 & AI 配置状态灯
+      const fbLen = ($('.zd-fallback-greet').value || '').trim().length;
+      if ($('.zd-fb-cnt')) $('.zd-fb-cnt').textContent = `${fbLen} 字`;
+      const resLen = ($('.zd-resume').value || '').trim().length;
+      if ($('.zd-resume-cnt')) {
+        $('.zd-resume-cnt').textContent = resLen
+          ? `${resLen} 字${resLen < 60 ? ' · 建议补充核心技能与项目亮点' : ' · 内容充实'}`
+          : '0 字 · 建议 150~600 字';
+      }
+      const aiScoreRow = $('.zd-score-row');
+      if (aiScoreRow) aiScoreRow.classList.toggle('is-dim', !$('.zd-ai-match').checked);
+      const aiDot = $('.zd-ai-dot');
+      if (aiDot) aiDot.style.display = ($('.zd-ai-match').checked || $('.zd-ai-greet').checked) ? 'inline-block' : 'none';
+      updateAiStatePill();
+    }
+
+    let aiConnectedOk = false;
+    function updateAiStatePill() {
+      const pillEl = $('.zd-ai-state-pill');
+      if (!pillEl) return;
+      const url = ($('.zd-ai-url').value || '').trim();
+      const key = ($('.zd-ai-key').value || '').trim();
+      const model = ($('.zd-ai-model').value || '').trim();
+      const isLocal = /^https?:\/\/(127\.0\.0\.1|localhost)/i.test(url);
+      pillEl.className = 'zd-ai-state-pill';
+      if (aiConnectedOk) {
+        pillEl.classList.add('ok');
+        pillEl.textContent = '接口已连通';
+      } else if (!url || !model) {
+        pillEl.classList.add('idle');
+        pillEl.textContent = '待配置';
+      } else if (isLocal) {
+        pillEl.classList.add('ready');
+        pillEl.textContent = '本地模型就绪';
+      } else if (!key) {
+        pillEl.classList.add('warn');
+        pillEl.textContent = '待填 API Key';
+      } else {
+        pillEl.classList.add('ready');
+        pillEl.textContent = '配置就绪';
+      }
     }
 
     function updateMatchHint(mode) {
@@ -746,23 +948,88 @@
 
     function updateModeUI(workMode) {
       $('.zd-apply-warn').style.display = workMode === 'apply' ? 'flex' : 'none';
+      panel.classList.toggle('is-apply-mode', workMode === 'apply');
       callbacks.onModeVisualChange && callbacks.onModeVisualChange(workMode);
     }
 
-    $('.zd-check-update').onclick = () => {
-      callbacks.onCheckUpdate && callbacks.onCheckUpdate();
-    };
+    // 结果栏工具交互
+    const resSearch = $('.zd-res-search');
+    const resSearchClr = $('.zd-res-search-clr');
+    if (resSearch) {
+      resSearch.addEventListener('input', () => {
+        if (resSearchClr) resSearchClr.style.display = resSearch.value ? 'inline-flex' : 'none';
+        callbacks.onResultViewChange && callbacks.onResultViewChange({ query: resSearch.value });
+      });
+    }
+    if (resSearchClr) {
+      resSearchClr.onclick = () => {
+        resSearch.value = '';
+        resSearchClr.style.display = 'none';
+        callbacks.onResultViewChange && callbacks.onResultViewChange({ query: '' });
+      };
+    }
+    $('.zd-res-sort').addEventListener('change', (e) => {
+      callbacks.onResultViewChange && callbacks.onResultViewChange({ sortBy: e.target.value });
+    });
+    $('.zd-res-unapplied').addEventListener('change', (e) => {
+      callbacks.onResultViewChange && callbacks.onResultViewChange({ onlyUnapplied: e.target.checked });
+    });
+
+    // 清空多选芯片组
+    $$('.zd-link-clr[data-clr-chips]').forEach((btn) => {
+      btn.onclick = () => {
+        const cls = btn.dataset.clrChips;
+        $$('.' + cls).forEach((el) => { el.checked = false; });
+        refreshFieldMeta();
+        callbacks.onSettingsChange(btn);
+      };
+    });
+
+    // 防风控一键预设
+    $$('.zd-preset-pill[data-speed-preset]').forEach((btn) => {
+      btn.onclick = () => callbacks.onApplySpeedPreset && callbacks.onApplySpeedPreset(btn.dataset.speedPreset);
+    });
+
+    // AI 分数滑块与数字框双向同步
+    const scoreRange = $('.zd-ai-score-range');
+    const scoreInput = $('.zd-ai-score');
+    scoreRange.addEventListener('input', () => {
+      scoreInput.value = scoreRange.value;
+    });
+    scoreRange.addEventListener('change', () => {
+      scoreInput.value = scoreRange.value;
+      callbacks.onSettingsChange(scoreInput);
+    });
+    scoreInput.addEventListener('input', () => {
+      const v = Math.max(0, Math.min(100, Number(scoreInput.value) || 0));
+      scoreRange.value = String(v);
+    });
+
+    // 输入实时反馈（正则校验、字数统计、AI 状态）
+    ['.zd-inc', '.zd-exc', '.zd-exc-com', '.zd-jd-inc', '.zd-jd-exc'].forEach((sel) => {
+      $(sel).addEventListener('input', () => {
+        const mm = panel.querySelector('input[name="zd_match_mode"]:checked')?.value || 'fuzzy';
+        checkRegexErrors(mm);
+        refreshFieldMeta();
+      });
+    });
+    ['.zd-sal-min', '.zd-sal-max', '.zd-fallback-greet', '.zd-resume'].forEach((sel) => {
+      $(sel).addEventListener('input', refreshFieldMeta);
+    });
+    ['.zd-ai-url', '.zd-ai-key', '.zd-ai-model'].forEach((sel) => {
+      $(sel).addEventListener('input', () => {
+        aiConnectedOk = false;
+        updateAiStatePill();
+      });
+    });
+
+    $('.zd-check-update').onclick = () => callbacks.onCheckUpdate && callbacks.onCheckUpdate();
     $('.zd-upd-dismiss').onclick = () => {
       $('.zd-update-bar').style.display = 'none';
       if (latestUpdateVer && callbacks.onIgnoreUpdate) callbacks.onIgnoreUpdate(latestUpdateVer);
     };
-    $('.zd-rules-export').onclick = () => {
-      callbacks.onExportRules && callbacks.onExportRules();
-    };
-    $('.zd-rules-import').onclick = () => {
-      const inp = $('.zd-rules-file');
-      if (inp) inp.click();
-    };
+    $('.zd-rules-export').onclick = () => callbacks.onExportRules && callbacks.onExportRules();
+    $('.zd-rules-import').onclick = () => { const inp = $('.zd-rules-file'); if (inp) inp.click(); };
     $('.zd-rules-file').addEventListener('change', async (e) => {
       const file = e.target.files && e.target.files[0];
       e.target.value = '';
@@ -774,20 +1041,21 @@
         setRulesMsg('读取文件失败：' + (err.message || err), false);
       }
     });
-    $('.zd-rules-reset').onclick = () => {
-      callbacks.onResetRules && callbacks.onResetRules();
-    };
+    $('.zd-rules-reset').onclick = () => callbacks.onResetRules && callbacks.onResetRules();
 
     $('.zd-active-quick').addEventListener('change', () => {
       $('.zd-active').value = $('.zd-active-quick').value;
+      syncActiveTierVisual($('.zd-active').value);
     });
     $('.zd-active').addEventListener('change', () => {
       $('.zd-active-quick').value = $('.zd-active').value;
+      syncActiveTierVisual($('.zd-active').value);
     });
     $$('.zd-tier[data-rank]').forEach((btn) => {
       btn.onclick = () => {
         $('.zd-active').value = btn.dataset.rank;
         $('.zd-active-quick').value = btn.dataset.rank;
+        syncActiveTierVisual(btn.dataset.rank);
         callbacks.onSettingsChange(btn);
       };
     });
@@ -799,6 +1067,8 @@
         $('.zd-ai-url').value = p.baseUrl;
         $('.zd-ai-model').value = p.model;
       }
+      aiConnectedOk = false;
+      updateAiStatePill();
     });
     $('.zd-key-toggle').onclick = () => {
       const inp = $('.zd-ai-key');
@@ -810,7 +1080,15 @@
       $('.zd-p-greet').value = DEFAULT_GREETING_PROMPT;
       $('.zd-p-match').value = DEFAULT_MATCH_PROMPT;
       callbacks.onSettingsChange();
+      showToast('已恢复默认 AI 提示词模板', { tone: 'info' });
     };
+
+    // 点击规则摘要胶囊，直接跳转到对应配置页
+    $('.zd-rule-pills').addEventListener('click', (e) => {
+      const pillBtn = e.target.closest('.zd-rpill');
+      if (!pillBtn) return;
+      switchTab(pillBtn.dataset.tone === 'ai' ? 'ai' : 'filters');
+    });
 
     // -------------------------------------------------------- 读写表单
     function setCheckedValues(cls, arr) {
@@ -835,6 +1113,7 @@
       ensureCityOption((urlSync && sp.get('city')) || s.city || '101010100');
       $('.zd-active').value = String(s.maxActiveRank);
       $('.zd-active-quick').value = String(s.maxActiveRank);
+      syncActiveTierVisual(s.maxActiveRank);
       $('.zd-unknown').checked = !!s.keepUnknown;
 
       const wm = s.workMode === 'apply' ? 'apply' : 'filter';
@@ -885,11 +1164,15 @@
       $('.zd-ai-key').value = s.aiApiKey || '';
       $('.zd-ai-model').value = s.aiModel || '';
       $('.zd-ai-match').checked = !!s.aiMatchEnabled;
-      $('.zd-ai-score').value = s.aiMatchMinScore ?? 70;
+      const scoreVal = s.aiMatchMinScore ?? 70;
+      $('.zd-ai-score').value = scoreVal;
+      $('.zd-ai-score-range').value = String(scoreVal);
       $('.zd-ai-greet').checked = !!s.aiGreetingEnabled;
       $('.zd-resume').value = s.resumeText || '';
       $('.zd-p-greet').value = s.aiGreetingPrompt || DEFAULT_GREETING_PROMPT;
       $('.zd-p-match').value = s.aiMatchPrompt || DEFAULT_MATCH_PROMPT;
+
+      refreshFieldMeta();
     }
 
     function readSettings(base) {
@@ -954,6 +1237,8 @@
       };
       updateMatchHint(next.matchMode);
       updateModeUI(next.workMode);
+      syncActiveTierVisual(next.maxActiveRank);
+      refreshFieldMeta();
       return next;
     }
 
@@ -962,7 +1247,8 @@
         callbacks.onProfileSwitch(e.target.value);
         return;
       }
-      if (e.target.closest('.zd-drawer')) return;
+      if (e.target.closest('.zd-drawer') || e.target.closest('.zd-res-toolbar')) return;
+      if (e.target.classList.contains('zd-ai-score-range')) return;
       callbacks.onSettingsChange(e.target);
     });
 
@@ -984,7 +1270,7 @@
 
     $('.zd-results').addEventListener('click', (e) => {
       const btn = e.target.closest('button[data-act]');
-      if (!btn) return;
+      if (!btn || btn.disabled) return;
       e.preventDefault();
       e.stopPropagation();
       const id = btn.dataset.id;
@@ -993,22 +1279,52 @@
       if (btn.dataset.act === 'block') callbacks.onJobBlock && callbacks.onJobBlock(id);
     });
 
+    // -------------------------------------------------------- AI 招呼语抽屉（Esc / 遮罩关闭 + 字数统计）
     let drawerJobId = null;
     const drawer = $('.zd-drawer');
-    $('.zd-drawer-close').onclick = () => { drawer.style.display = 'none'; drawerJobId = null; };
+    const drawerTa = $('.zd-drawer-text');
+    const drawerCnt = $('.zd-drawer-cnt');
+
+    function updateDrawerCharCount() {
+      if (!drawerCnt || !drawerTa) return;
+      if (drawerTa.disabled) {
+        drawerCnt.textContent = '生成中…';
+        return;
+      }
+      const n = (drawerTa.value || '').trim().length;
+      drawerCnt.textContent = `${n} 字 · 建议 60~120 字`;
+    }
+    drawerTa.addEventListener('input', updateDrawerCharCount);
+
+    function closeDrawer() {
+      drawer.style.display = 'none';
+      drawerJobId = null;
+    }
+    $('.zd-drawer-close').onclick = closeDrawer;
+    drawer.addEventListener('click', (e) => {
+      if (e.target === drawer) closeDrawer();
+    });
+    const onGlobalKeydown = (e) => {
+      if (e.key === 'Escape' && drawer.style.display !== 'none') closeDrawer();
+    };
+    document.addEventListener('keydown', onGlobalKeydown);
+
     $('.zd-drawer-regen').onclick = () => { if (drawerJobId) callbacks.onJobGreeting(drawerJobId, true); };
     $('.zd-drawer-copy').onclick = async () => {
-      const txt = $('.zd-drawer-text').value;
-      try { await navigator.clipboard.writeText(txt); $('.zd-drawer-copy').textContent = '已复制'; }
-      catch (e) { $('.zd-drawer-text').select(); document.execCommand('copy'); $('.zd-drawer-copy').textContent = '已复制'; }
-      setTimeout(() => { $('.zd-drawer-copy').textContent = '复制内容'; }, 1500);
+      const txt = drawerTa.value;
+      const lbl = $('.zd-drawer-copy span');
+      try { await navigator.clipboard.writeText(txt); }
+      catch (e) { drawerTa.select(); document.execCommand('copy'); }
+      if (lbl) lbl.textContent = '已复制';
+      showToast('已复制招呼语到剪贴板', { tone: 'ok', duration: 2200 });
+      setTimeout(() => { if (lbl) lbl.textContent = '复制内容'; }, 1500);
     };
     $('.zd-drawer-chat').onclick = () => {
-      if (drawerJobId) callbacks.onSendDrawerGreeting(drawerJobId, $('.zd-drawer-text').value);
+      if (drawerJobId) callbacks.onSendDrawerGreeting(drawerJobId, drawerTa.value);
     };
 
     // -------------------------------------------------------- 视图更新 API
-    function renderStats({ total, pass, fail, appliedToday, dailyLimit, appliedTotal, checked, maxJobs }) {
+    function renderStats({ total, pass, fail, processed, appliedToday, dailyLimit, appliedTotal, checked, maxJobs, running, completed, rulePills }) {
       $('.zd-st-total').textContent = String(total);
       $('.zd-st-pass').textContent = String(pass);
       $('.zd-st-fail').textContent = String(fail);
@@ -1018,13 +1334,51 @@
       pill.querySelector('.zd-pill-cnt').textContent = String(pass);
       const pa = pill.querySelector('.zd-pill-applied');
       if (pa) pa.textContent = `${appliedToday}/${dailyLimit}`;
-      const pct = maxJobs > 0 ? Math.min(100, Math.round((checked / maxJobs) * 100)) : 0;
-      $('.zd-progress-fill').style.width = pct + '%';
+
+      // 通过率微徽章
+      const rateEl = $('.zd-pass-rate');
+      const evalTotal = pass + fail;
+      if (rateEl) {
+        if (evalTotal > 0) {
+          rateEl.textContent = `${Math.round((pass / evalTotal) * 100)}%`;
+          rateEl.style.display = 'inline-block';
+        } else {
+          rateEl.style.display = 'none';
+        }
+      }
+
+      // 精准进度条：完成后准确到达 100%，运行中按已处理进度平滑增长并带流光动效
+      let pct = 0;
+      if (completed) {
+        pct = 100;
+      } else if (total > 0) {
+        const denom = Math.max(1, Math.min(maxJobs || total, total));
+        const cur = Math.max(processed || 0, checked || 0);
+        pct = Math.min(100, Math.round((cur / denom) * 100));
+      } else if (maxJobs > 0 && checked > 0) {
+        pct = Math.min(100, Math.round((checked / maxJobs) * 100));
+      }
+      const fill = $('.zd-progress-fill');
+      fill.style.width = pct + '%';
+      fill.classList.toggle('is-running', !!running);
+
+      // 生效规则紧凑摘要条
+      const pillsBox = $('.zd-rule-pills');
+      if (pillsBox && Array.isArray(rulePills)) {
+        const html = rulePills.slice(0, 6).map((p) =>
+          `<button type="button" class="zd-rpill tone-${esc(p.tone || 'neutral')}" data-tone="${esc(p.tone || 'neutral')}">${esc(p.label)}</button>`
+        ).join('');
+        if (pillsBox.dataset.sig !== html) {
+          pillsBox.dataset.sig = html;
+          pillsBox.innerHTML = html;
+        }
+      }
     }
 
     function setStatus(text, warn) {
       const el = $('.zd-status');
       el.textContent = text;
+      el.title = text;
       el.classList.toggle('zd-warn', !!warn);
     }
 
@@ -1032,6 +1386,15 @@
       const el = $('.zd-ai-test-msg');
       el.textContent = text;
       el.className = 'zd-ai-test-msg ' + (ok === true ? 'ok' : ok === false ? 'err' : '');
+      aiConnectedOk = ok === true;
+      updateAiStatePill();
+    }
+
+    function setAiTestBusy(busy) {
+      const btn = $('.zd-ai-test');
+      if (!btn) return;
+      btn.disabled = !!busy;
+      btn.textContent = busy ? '测试中…' : '测试连接';
     }
 
     function renderRunButton(running, workMode) {
@@ -1054,6 +1417,7 @@
         }
       }
       pill.classList.toggle('zd-running', !!running);
+      panel.classList.toggle('zd-is-running', !!running);
     }
 
     function attachAvatarErrorHandlers(root) {
@@ -1096,7 +1460,7 @@
               <a class="zd-name" href="${esc(jobUrlFn(j))}" target="_blank" rel="noopener" title="${esc(j.name)}">${esc(j.name)}</a>
               <span class="zd-sal2">${esc(j.salary)}</span>
             </div>
-            <div class="zd-co-name">${esc(j.company)}</div>
+            <div class="zd-co-name" title="${esc(j.company)}">${esc(j.company)}</div>
           </div>
         </div>
 
@@ -1105,7 +1469,7 @@
         <div class="zd-hr-strip">
           <div class="zd-hr-left">
             ${hrAvatarHtml(j)}
-            <span class="zd-hr-name">${esc(j.bossName || '招聘负责人')}${j.bossTitle ? ' · ' + esc(j.bossTitle) : ''}</span>
+            <span class="zd-hr-name" title="${esc(j.bossName || '招聘负责人')}${j.bossTitle ? ' · ' + esc(j.bossTitle) : ''}">${esc(j.bossName || '招聘负责人')}${j.bossTitle ? ' · ' + esc(j.bossTitle) : ''}</span>
           </div>
           <div class="zd-hr-badges">${jobCardBadgesHtml(j)}</div>
         </div>
@@ -1115,7 +1479,7 @@
         <div class="zd-item-ops">
           <a class="zd-mini-link" href="${esc(jobUrlFn(j))}" target="_blank" rel="noopener">${icon('external', 12)}<span>详情</span></a>
           <button type="button" class="zd-mini-btn" data-act="greet" data-id="${esc(j.id)}">${icon('sparkles', 12)}<span>招呼语</span></button>
-          <button type="button" class="zd-mini-btn zd-mini-block" data-act="block" data-id="${esc(j.id)}" title="拉黑该公司（加入公司名黑名单，后续不再展示）">${icon('ban', 12)}<span>拉黑</span></button>
+          <button type="button" class="zd-mini-btn zd-mini-block" data-act="block" data-id="${esc(j.id)}" title="拉黑该公司（加入公司名黑名单，后续不再展示，可撤销）">${icon('ban', 12)}<span>拉黑</span></button>
           <button type="button" class="zd-mini-btn zd-mini-apply" data-act="apply" data-id="${esc(j.id)}"${j.applied ? ' disabled' : ''}>${icon('send', 12)}<span class="zd-apply-lbl">${j.applied ? '已打招呼' : '打招呼'}</span></button>
         </div>`;
       attachAvatarErrorHandlers(el);
@@ -1132,27 +1496,50 @@
         if (rtxt) rtxt.textContent = j.aiReason || '';
       }
       const applyBtn = el.querySelector('.zd-mini-apply');
-      if (applyBtn) {
+      if (applyBtn && !applyBtn.classList.contains('is-busy')) {
         applyBtn.disabled = !!j.applied;
         const lbl = applyBtn.querySelector('.zd-apply-lbl');
         if (lbl) lbl.textContent = j.applied ? '已打招呼' : '打招呼';
       }
     }
 
-    function renderResults(passedList, jobUrlFn) {
-      $('.zd-res-cnt').textContent = `${passedList.length} 个`;
+    function setCardApplying(jobId, busy) {
+      const entry = renderedCards.get(jobId);
+      if (!entry) return;
+      const btn = entry.el.querySelector('.zd-mini-apply');
+      if (!btn) return;
+      btn.classList.toggle('is-busy', !!busy);
+      btn.disabled = !!busy;
+      const lbl = btn.querySelector('.zd-apply-lbl');
+      if (lbl && busy) lbl.textContent = '发送中…';
+    }
+
+    function renderResults(passedList, jobUrlFn, meta = {}) {
+      const totalPassed = meta.totalPassed != null ? meta.totalPassed : passedList.length;
+      $('.zd-res-cnt').textContent = `${totalPassed} 个`;
+      const toolbar = $('.zd-res-toolbar');
+      if (toolbar) toolbar.style.display = totalPassed > 0 ? 'flex' : 'none';
       const box = $('.zd-results');
       if (!passedList.length) {
         renderedCards.clear();
-        if (!box.querySelector('.zd-empty-card')) {
-          box.innerHTML = `
-            <div class="zd-empty-card">
-              <img class="zd-empty-img" src="${esc(emptySrc)}" alt="" />
-              <div class="zd-empty-info">
-                <div class="zd-empty-title">暂无符合条件的职位</div>
-                <div class="zd-empty-desc">输入目标岗位并点击「开始筛选」，插件将自动核验每位 HR 的在线与近期活跃度，同时过滤外包与不符合 JD 要求的职位。</div>
-              </div>
-            </div>`;
+        const isFilteredEmpty = totalPassed > 0 && meta.filtered;
+        const emptyKind = isFilteredEmpty ? 'filtered' : 'none';
+        const existing = box.querySelector('.zd-empty-card');
+        if (!existing || existing.dataset.emptyKind !== emptyKind) {
+          box.innerHTML = isFilteredEmpty
+            ? `<div class="zd-empty-card zd-empty-compact" data-empty-kind="filtered">
+                <div class="zd-empty-info">
+                  <div class="zd-empty-title">当前搜索/过滤条件下无匹配职位</div>
+                  <div class="zd-empty-desc">共有 ${totalPassed} 个已通过筛选的职位，清空上方搜索关键词或取消「仅看未投递」即可查看全部。</div>
+                </div>
+              </div>`
+            : `<div class="zd-empty-card" data-empty-kind="none">
+                <img class="zd-empty-img" src="${esc(emptySrc)}" alt="" />
+                <div class="zd-empty-info">
+                  <div class="zd-empty-title">暂无符合条件的职位</div>
+                  <div class="zd-empty-desc">输入目标岗位并点击「开始筛选」，插件将自动核验每位 HR 的在线与近期活跃度，同时过滤外包与不符合 JD 要求的职位。</div>
+                </div>
+              </div>`;
           const ei = box.querySelector('.zd-empty-img');
           if (ei) ei.addEventListener('error', () => { ei.style.display = 'none'; });
         }
@@ -1204,8 +1591,9 @@
       }
       box.innerHTML = entries.map(([cat, n]) => {
         const pct = Math.round((n / total) * 100);
+        const tone = breakdownTone(cat);
         return `
-          <div class="zd-bar-row">
+          <div class="zd-bar-row ${tone}">
             <span class="zd-bar-lbl" title="${esc(cat)}">${esc(cat)}</span>
             <div class="zd-bar-track"><div class="zd-bar-fill" style="width:${pct}%"></div></div>
             <span class="zd-bar-val">${n} (${pct}%)</span>
@@ -1214,6 +1602,17 @@
     }
 
     function renderLogs(logs) {
+      // 更新每个过滤标签的计数角标
+      const counts = { all: logs.length, pass: 0, fail: 0, apply: 0, ai: 0, warn: 0 };
+      for (const l of logs) {
+        if (Object.prototype.hasOwnProperty.call(counts, l.level)) counts[l.level]++;
+      }
+      $$('.zd-lf').forEach((btn) => {
+        const n = counts[btn.dataset.lf] || 0;
+        const badge = btn.querySelector('.zd-lf-n');
+        if (badge) badge.textContent = n > 0 ? String(n) : '';
+      });
+
       const box = $('.zd-logs');
       const list = logFilter === 'all' ? logs : logs.filter((l) => l.level === logFilter);
       if (!list.length) {
@@ -1232,21 +1631,39 @@
       drawerJobId = job.id;
       drawer.style.display = 'flex';
       $('.zd-drawer-title').textContent = `AI 招呼语 · ${job.name || ''} (${job.company || ''})`;
-      $('.zd-drawer-text').value = loading ? '正在结合简历与 JD 生成个性化招呼语…' : (text || '');
-      $('.zd-drawer-text').disabled = !!loading;
+      drawerTa.value = loading ? '正在结合简历与 JD 生成个性化招呼语…' : (text || '');
+      drawerTa.disabled = !!loading;
       $('.zd-drawer-regen').disabled = !!loading;
       $('.zd-drawer-chat').disabled = !!loading;
+      updateDrawerCharCount();
+      if (!loading) drawerTa.focus();
+    }
+
+    function isDrawerOpenFor(jobId) {
+      return drawer.style.display !== 'none' && drawerJobId === jobId;
     }
 
     function setAccountLabel(name) {
       const el = $('.zd-acc-badge');
-      if (!el) return;
-      if (name) {
-        el.textContent = `账号 ${name} · `;
-        el.style.display = 'inline';
-      } else {
-        el.textContent = '';
-        el.style.display = 'none';
+      if (el) {
+        if (name) {
+          el.textContent = `账号 ${name} · `;
+          el.style.display = 'inline';
+        } else {
+          el.textContent = '';
+          el.style.display = 'none';
+        }
+      }
+      const hdr = $('.zd-head-acc');
+      const hdrName = $('.zd-head-acc-name');
+      if (hdr && hdrName) {
+        if (name) {
+          hdrName.textContent = name;
+          hdr.style.display = 'inline-flex';
+        } else {
+          hdrName.textContent = '';
+          hdr.style.display = 'none';
+        }
       }
     }
 
@@ -1301,15 +1718,19 @@
       panel, pill, $,
       ensureMounted: mountPanelInFlow,
       setCollapsed, setResultsExpanded, switchTab, ensureCityOption,
-      renderProfiles, applySettings, readSettings,
-      renderStats, setStatus, setAiTestMsg, setRulesMsg, setAccountLabel, renderRunButton, renderUpdateInfo, setUpdateChecking,
-      renderResults, renderBreakdown, renderLogs, openGreetingDrawer,
+      renderProfiles, applySettings, readSettings, refreshFieldMeta,
+      renderStats, setStatus, setAiTestMsg, setAiTestBusy, setRulesMsg, setAccountLabel,
+      renderRunButton, renderUpdateInfo, setUpdateChecking,
+      renderResults, setCardApplying, renderBreakdown, renderLogs,
+      openGreetingDrawer, isDrawerOpenFor, showToast,
       destroy() {
         window.removeEventListener('scroll', scheduleStickySync);
         document.removeEventListener('scroll', scheduleStickySync, true);
         window.removeEventListener('resize', scheduleStickySync);
+        document.removeEventListener('keydown', onGlobalKeydown);
         slot.remove();
         pill.remove();
+        toastHost.remove();
       }
     };
   }

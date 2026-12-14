@@ -5,17 +5,33 @@
   const HUNTER_COMPANY_RE = /猎头|人力资源|劳务|外包|派遣|人才服务|人才市场/;
   const HUNTER_TITLE_RE = /猎头|寻访|招聘顾问|talent\s*partner/i;
   const OUTSOURCE_JD_RE = /外包|驻场|外派|劳务派遣|人力外包|第三方签约|派遣制|项目外派/;
+  const AI_MATCH_FAIL_CATEGORY = 'AI匹配分不足';
+
+  const REGEX_CACHE = new Map();
+  const MAX_REGEX_CACHE = 200;
 
   /**
    * 编译单条匹配规则（供正则模式校验与执行）
-   * 支持 `/pattern/flags` 或普通表达式，默认不区分大小写
+   * 支持 `/pattern/flags` 或普通表达式，默认不区分大小写；移除 g/y 标志防止 lastIndex 污染
    */
   function compileRegex(pattern) {
     const s = String(pattern || '').trim();
     if (!s) return null;
+    if (REGEX_CACHE.has(s)) return REGEX_CACHE.get(s);
     const m = s.match(/^\/(.+)\/([gimsuy]*)$/);
-    if (m) return new RegExp(m[1], m[2] || 'i');
-    return new RegExp(s, 'i');
+    let re;
+    if (m) {
+      const flags = (m[2] || 'i').replace(/[gy]/g, '');
+      re = new RegExp(m[1], flags);
+    } else {
+      re = new RegExp(s, 'i');
+    }
+    if (REGEX_CACHE.size >= MAX_REGEX_CACHE) {
+      const firstKey = REGEX_CACHE.keys().next().value;
+      REGEX_CACHE.delete(firstKey);
+    }
+    REGEX_CACHE.set(s, re);
+    return re;
   }
 
   /** 校验正则模式下输入框里所有规则，返回错误列表 */
@@ -213,9 +229,69 @@
     return { pass: true, category: '', reason: '' };
   }
 
+  /** BOSS 沟通配额判定（硬上限 vs 120次软提醒） */
+  function isHardQuotaLimit(msg) {
+    const s = String(msg || '');
+    return /已达.*上限|达到.*上限|今日已达|明日再试|明天再试|明天再来|明日再来|休息一下|已用完|还剩\s*0\s*次/.test(s) ||
+      (/上限|沟通次数/.test(s) && !/还剩\s*[1-9]\d*\s*次|剩余\s*[1-9]\d*\s*次/.test(s));
+  }
+
+  function isSoftQuotaReminder(msg, info) {
+    const s = String(msg || '');
+    if (isHardQuotaLimit(s)) return false;
+    if (/还剩\s*[1-9]\d*\s*次|剩余\s*[1-9]\d*\s*次/.test(s)) return true;
+    if (/开聊提醒/.test(s) && (!info || info.blockLevel === 0 || info.blockLevel == null)) return true;
+    return false;
+  }
+
+  function extractApplyDialogInfo(json) {
+    const zp = (json && json.zpData) || {};
+    const biz = zp.bizData || {};
+    const dlg = biz.chatRemindDialog || zp.chatRemindDialog || biz.dialog || zp.dialog || null;
+    const parts = [
+      json && json.message,
+      dlg && dlg.title,
+      dlg && dlg.subTitle,
+      dlg && dlg.content,
+      dlg && dlg.desc,
+      zp.toast,
+      zp.stateDesc,
+      zp.limitTips
+    ].filter((x) => typeof x === 'string' && x.trim());
+    const fullText = parts.join(' ');
+    const blockLevel = dlg && dlg.blockLevel != null ? Number(dlg.blockLevel) : null;
+    return { dlg, fullText, blockLevel };
+  }
+
+  /** 对通过筛选的职位列表进行排序（活跃度优先 / AI评分优先 / 薪资上限优先） */
+  function sortPassedJobs(list, sortBy = 'active') {
+    const arr = [...(list || [])];
+    if (sortBy === 'ai') {
+      arr.sort((a, b) => {
+        const sa = a.aiScore == null ? -1 : a.aiScore;
+        const sb = b.aiScore == null ? -1 : b.aiScore;
+        if (sb !== sa) return sb - sa;
+        return (a.activeRank ?? UNKNOWN_RANK) - (b.activeRank ?? UNKNOWN_RANK);
+      });
+    } else if (sortBy === 'salary') {
+      arr.sort((a, b) => {
+        const pa = parseSalary(a.salary);
+        const pb = parseSalary(b.salary);
+        const ma = pa ? pa.max : -1;
+        const mb = pb ? pb.max : -1;
+        if (mb !== ma) return mb - ma;
+        return (a.activeRank ?? UNKNOWN_RANK) - (b.activeRank ?? UNKNOWN_RANK);
+      });
+    } else {
+      arr.sort((a, b) => (a.activeRank ?? UNKNOWN_RANK) - (b.activeRank ?? UNKNOWN_RANK));
+    }
+    return arr;
+  }
+
   global.ZDFilters = {
-    HUNTER_COMPANY_RE, HUNTER_TITLE_RE, OUTSOURCE_JD_RE,
+    HUNTER_COMPANY_RE, HUNTER_TITLE_RE, OUTSOURCE_JD_RE, AI_MATCH_FAIL_CATEGORY,
     compileRegex, validatePatterns, matchTerm, matchOutsourceCompany,
-    evaluateBasic, evaluateDetail, needsJdText
+    evaluateBasic, evaluateDetail, needsJdText,
+    isHardQuotaLimit, isSoftQuotaReminder, extractApplyDialogInfo, sortPassedJobs
   };
 })(typeof window !== 'undefined' ? window : self);

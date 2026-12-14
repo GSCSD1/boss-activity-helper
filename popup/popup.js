@@ -1,8 +1,10 @@
 const {
   DEFAULT_PROFILE_SETTINGS, ACTIVE_LEVELS, CITIES,
-  normalizeStore, todayKey, icon
+  normalizeStore, sanitizeSettings, todayKey, escapeHtml, getExtVersion, icon
 } = window.ZD;
+const { validatePatterns } = window.ZDFilters || { validatePatterns: () => [] };
 const $ = (id) => document.getElementById(id);
+const esc = escapeHtml;
 
 if ($('icoSearch')) $('icoSearch').innerHTML = icon('search', 14);
 if ($('icoFilter')) $('icoFilter').innerHTML = icon('sliders', 14);
@@ -12,10 +14,15 @@ if (bLogo) bLogo.addEventListener('error', () => { bLogo.style.display = 'none';
 const SEARCH_BASE = 'https://www.zhipin.com/web/geek/jobs';
 let profiles = [];
 let activeProfileId = '';
+let activeAccountKey = 'default';
+let activeAccountName = '';
+let todayApplyCount = 0;
 
-function esc(s) {
-  return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => (
-    { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+function setMsg(text, ok) {
+  const el = $('msg');
+  if (!el) return;
+  el.textContent = text || '';
+  el.className = ok ? 'ok' : '';
 }
 
 function fillOptions() {
@@ -32,6 +39,26 @@ function renderProfileSelect() {
   $('profileSel').innerHTML = profiles
     .map((p) => `<option value="${esc(p.id)}"${p.id === activeProfileId ? ' selected' : ''}>${esc(p.name)}</option>`)
     .join('');
+}
+
+function renderTodayBadge(limit) {
+  const lim = limit || DEFAULT_PROFILE_SETTINGS.dailyApplyLimit;
+  $('todayBadge').textContent = `${activeAccountName ? activeAccountName + ' · ' : ''}今日投递 ${todayApplyCount}/${lim}`;
+}
+
+function validatePopupRegex(mode) {
+  if (mode !== 'regex') return true;
+  const errs = [
+    ...validatePatterns($('includeWords').value, 'regex'),
+    ...validatePatterns($('excludeWords').value, 'regex'),
+    ...validatePatterns($('jdExcludeWords').value, 'regex')
+  ];
+  if (errs.length) {
+    setMsg('正则语法错误：' + errs[0], false);
+    return false;
+  }
+  if (($('msg').textContent || '').startsWith('正则语法错误')) setMsg('');
+  return true;
 }
 
 function applyForm(s) {
@@ -51,7 +78,11 @@ function applyForm(s) {
   $('maxJobs').value = s.maxJobs;
   $('delayMin').value = s.delayMin;
   $('delayMax').value = s.delayMax;
-  $('go').textContent = s.workMode === 'apply' ? '搜索并自动筛选投递' : '搜索并启动筛选';
+  const isApply = s.workMode === 'apply';
+  $('go').textContent = isApply ? '搜索并自动筛选投递' : '搜索并启动筛选';
+  $('go').classList.toggle('is-apply', isApply);
+  renderTodayBadge(s.dailyApplyLimit);
+  validatePopupRegex(s.matchMode);
 }
 
 function readIntoActive() {
@@ -64,7 +95,7 @@ function readIntoActive() {
   };
   const dmin = num('delayMin', DEFAULT_PROFILE_SETTINGS.delayMin, 300);
   const dmax = Math.max(dmin, num('delayMax', DEFAULT_PROFILE_SETTINGS.delayMax, 300));
-  const next = {
+  const next = sanitizeSettings({
     ...base,
     keyword: $('keyword').value.trim(),
     city: $('city').value,
@@ -82,9 +113,12 @@ function readIntoActive() {
     maxJobs: num('maxJobs', DEFAULT_PROFILE_SETTINGS.maxJobs, 1),
     delayMin: dmin,
     delayMax: dmax
-  };
+  });
   if (prof) prof.settings = next;
-  $('go').textContent = next.workMode === 'apply' ? '搜索并自动筛选投递' : '搜索并启动筛选';
+  const isApply = next.workMode === 'apply';
+  $('go').textContent = isApply ? '搜索并自动筛选投递' : '搜索并启动筛选';
+  $('go').classList.toggle('is-apply', isApply);
+  validatePopupRegex(next.matchMode);
   return next;
 }
 
@@ -98,8 +132,11 @@ async function save() {
   return s;
 }
 
-let activeAccountKey = 'default';
-let activeAccountName = '';
+let saveTimer = null;
+function saveDebounced() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => { save().catch(() => {}); }, 220);
+}
 
 async function load() {
   const r = await chrome.storage.local.get([
@@ -110,16 +147,14 @@ async function load() {
   profiles = norm.profiles;
   activeProfileId = norm.activeProfileId;
   renderProfileSelect();
-  const s = activeProfile().settings;
-  applyForm(s);
   const lastAcc = r.zdtd_last_account || {};
   activeAccountKey = lastAcc.key || 'default';
   activeAccountName = lastAcc.name || '';
   const td = todayKey();
   const accRec = (r.zdtd_accounts_state || {})[activeAccountKey];
   const daily = (accRec && accRec.dailyApply) || r.zdtd_daily_apply;
-  const cnt = daily && daily.date === td ? daily.count : 0;
-  $('todayBadge').textContent = `${activeAccountName ? activeAccountName + ' · ' : ''}今日投递 ${cnt}/${s.dailyApplyLimit}`;
+  todayApplyCount = daily && daily.date === td ? daily.count : 0;
+  applyForm(activeProfile().settings);
 }
 
 async function activeTab() {
@@ -140,7 +175,11 @@ $('profileSel').addEventListener('change', async () => {
 
 $('go').onclick = async () => {
   const s = await save();
-  if (!s.keyword) { $('msg').textContent = '请输入目标岗位'; return; }
+  if (!s.keyword) {
+    setMsg('请输入目标岗位关键词', false);
+    $('keyword').focus();
+    return;
+  }
   await chrome.storage.local.set({ zdtd_autorun: Date.now() });
   const url = `${SEARCH_BASE}?query=${encodeURIComponent(s.keyword)}&city=${s.city}`;
   const tab = await activeTab();
@@ -156,14 +195,14 @@ $('current').onclick = async () => {
   await save();
   const tab = await activeTab();
   if (!tab || !/^https:\/\/www\.zhipin\.com\/web\/geek\/job/.test(tab.url || '')) {
-    $('msg').textContent = '请先打开 BOSS 直聘的职位搜索页';
+    setMsg('请先打开 BOSS 直聘的职位搜索页', false);
     return;
   }
   try {
     await chrome.tabs.sendMessage(tab.id, { type: 'zdtd-start' });
     window.close();
   } catch (e) {
-    $('msg').textContent = '页面脚本未就绪，请刷新 BOSS 页面后重试';
+    setMsg('页面脚本未就绪，请刷新 BOSS 页面后重试', false);
   }
 };
 
@@ -173,15 +212,16 @@ $('resetDaily').onclick = async () => {
   const accMap = { ...(r.zdtd_accounts_state || {}) };
   accMap[activeAccountKey] = { ...(accMap[activeAccountKey] || { appliedMap: {} }), dailyApply: zero };
   await chrome.storage.local.set({ zdtd_daily_apply: zero, zdtd_accounts_state: accMap });
-  const s = activeProfile().settings;
-  $('todayBadge').textContent = `${activeAccountName ? activeAccountName + ' · ' : ''}今日投递 0/${s.dailyApplyLimit}`;
+  todayApplyCount = 0;
+  renderTodayBadge(activeProfile().settings.dailyApplyLimit);
+  setMsg('已清零今日投递计数', true);
 };
 
 let latestUpdateInfo = null;
 function renderPopupUpdate(info) {
   const btn = $('verBtn');
   const tag = $('verTag');
-  const cur = (chrome.runtime.getManifest && chrome.runtime.getManifest().version) || '0.2.2';
+  const cur = getExtVersion();
   if (tag) tag.textContent = `v${cur}`;
   if (!btn) return;
   btn.disabled = false;
@@ -213,16 +253,19 @@ async function checkPopupUpdate(force) {
     renderPopupUpdate(res);
     if (force) {
       if (res && res.ok) {
-        $('msg').textContent = res.hasUpdate
-          ? `发现新版本 v${res.remoteVersion}，点击「发现 v${res.remoteVersion}」打开下载页`
-          : `当前已是最新版本 v${res.currentVersion}`;
+        setMsg(
+          res.hasUpdate
+            ? `发现新版本 v${res.remoteVersion}，点击「发现 v${res.remoteVersion}」打开下载页`
+            : `当前已是最新版本 v${res.currentVersion}`,
+          true
+        );
       } else {
-        $('msg').textContent = `检查更新失败：${(res && res.error) || '网络异常'}`;
+        setMsg(`检查更新失败：${(res && res.error) || '网络异常'}`, false);
       }
     }
   } catch (e) {
     renderPopupUpdate(null);
-    if (force) $('msg').textContent = '检查更新失败，请稍后重试';
+    if (force) setMsg('检查更新失败，请稍后重试', false);
   }
 }
 
@@ -238,6 +281,11 @@ if ($('verBtn')) {
 }
 
 $('keyword').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('go').click(); });
+document.addEventListener('input', (e) => {
+  if (e.target.id === 'keyword' && $('keyword').value.trim()) setMsg('');
+  if (e.target.id === 'profileSel') return;
+  saveDebounced();
+});
 document.addEventListener('change', (e) => {
   if (e.target.id === 'profileSel') return;
   save();
