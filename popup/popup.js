@@ -1,13 +1,18 @@
 const {
   DEFAULT_PROFILE_SETTINGS, ACTIVE_LEVELS, CITIES,
-  normalizeStore, sanitizeSettings, todayKey, escapeHtml, getExtVersion, icon
+  normalizeStore, sanitizeSettings, splitWords, todayKey, escapeHtml, getExtVersion, icon
 } = window.ZD;
 const { validatePatterns } = window.ZDFilters || { validatePatterns: () => [] };
 const $ = (id) => document.getElementById(id);
 const esc = escapeHtml;
 
-if ($('icoSearch')) $('icoSearch').innerHTML = icon('search', 14);
-if ($('icoFilter')) $('icoFilter').innerHTML = icon('sliders', 14);
+$('icoSearch').innerHTML = icon('briefcase', 17);
+$('icoFilter').innerHTML = icon('sliders', 17);
+$('icoProfile').innerHTML = icon('layers', 16);
+$('resetDaily').innerHTML = icon('reset', 14);
+$('searchIcon').innerHTML = icon('search', 16);
+$('goIcon').innerHTML = icon('play', 15);
+$('saveIcon').innerHTML = icon('checkCircle', 14);
 const bLogo = document.querySelector('.brand-logo');
 if (bLogo) bLogo.addEventListener('error', () => { bLogo.style.display = 'none'; });
 
@@ -22,13 +27,14 @@ function setMsg(text, ok) {
   const el = $('msg');
   if (!el) return;
   el.textContent = text || '';
+  el.title = text || '';
   el.className = ok ? 'ok' : '';
 }
 
 function fillOptions() {
   $('city').innerHTML = CITIES.map(([n, c]) => `<option value="${c}">${n}</option>`).join('');
   $('maxActiveRank').innerHTML = ACTIVE_LEVELS
-    .map((l) => `<option value="${l.rank}">${l.label}${l.rank ? ' 及以上' : '（仅在线）'}</option>`).join('');
+    .map((l) => `<option value="${l.rank}">${l.rank === 0 ? '仅在线' : l.rank === 10 ? '含半年前活跃' : l.label + '及以上'}</option>`).join('');
 }
 
 function activeProfile() {
@@ -43,27 +49,65 @@ function renderProfileSelect() {
 
 function renderTodayBadge(limit) {
   const lim = limit || DEFAULT_PROFILE_SETTINGS.dailyApplyLimit;
-  $('todayBadge').textContent = `${activeAccountName ? activeAccountName + ' · ' : ''}今日投递 ${todayApplyCount}/${lim}`;
+  $('accountName').textContent = activeAccountName;
+  $('accountName').title = activeAccountName;
+  $('todayBadge').textContent = `今日投递 ${todayApplyCount} / ${lim}`;
+  $('dailyProgress').max = lim;
+  $('dailyProgress').value = todayApplyCount;
 }
 
-function validatePopupRegex(mode) {
-  if (mode !== 'regex') return true;
-  const errs = [
-    ...validatePatterns($('includeWords').value, 'regex'),
-    ...validatePatterns($('excludeWords').value, 'regex'),
-    ...validatePatterns($('jdExcludeWords').value, 'regex')
-  ];
-  if (errs.length) {
-    setMsg('正则语法错误：' + errs[0], false);
-    return false;
+const wordFields = [$('includeWords'), $('excludeWords'), $('jdExcludeWords')];
+
+// 单行输入框会吞掉换行符。保留换行分隔的关键词，并把光标放到粘贴内容末尾。
+for (const field of wordFields) {
+  field.addEventListener('paste', (event) => {
+    const text = event.clipboardData?.getData('text/plain') || '';
+    if (!/[\r\n]/.test(text)) return;
+    event.preventDefault();
+    const words = text.split(/[\r\n]+/).map((v) => v.trim()).filter(Boolean);
+    if (!words.length) return;
+    field.setRangeText(words.join('，'), field.selectionStart, field.selectionEnd, 'end');
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+
+function updateWordFields(mode, focusError = false) {
+  let firstError;
+  for (const field of wordFields) {
+    const count = splitWords(field.value).length;
+    field.labels[0].dataset.count = count ? `${count} 项` : '';
+    const [error] = validatePatterns(field.value, mode);
+    field.setAttribute('aria-invalid', String(!!error));
+    if (error && !firstError) {
+      firstError = field;
+      setMsg(`「${field.labels[0].textContent}」中的正则表达式有误，请检查括号和转义符`, false);
+      $('msg').title = error;
+    }
   }
-  if (($('msg').textContent || '').startsWith('正则语法错误')) setMsg('');
-  return true;
+  if (!firstError && $('msg').textContent.includes('正则表达式有误')) setMsg('');
+  if (focusError && firstError) firstError.focus();
+  return !firstError;
+}
+
+function renderMode() {
+  const isApply = $('workMode').value === 'apply';
+  document.body.classList.toggle('is-apply', isApply);
+  $('goLabel').textContent = isApply ? '搜索并自动投递' : '搜索并筛选';
+  $('current').textContent = isApply ? '在当前页自动投递' : '在当前页筛选';
+  $('tip').textContent = isApply
+    ? '将自动向符合条件的职位打招呼'
+    : '在 BOSS 工作台设置更多筛选条件';
 }
 
 function applyForm(s) {
+  setMsg('');
+  $('saveLabel').textContent = '设置自动保存';
+  $('profileSel').title = activeProfile().name;
   $('keyword').value = s.keyword || '';
-  if ([...$('city').options].some((o) => o.value === s.city)) $('city').value = s.city;
+  if (![...$('city').options].some((o) => o.value === s.city)) {
+    $('city').add(new Option(`当前城市 (${s.city})`, s.city));
+  }
+  $('city').value = s.city;
   $('maxActiveRank').value = String(s.maxActiveRank);
   $('workMode').value = s.workMode === 'apply' ? 'apply' : 'filter';
   $('matchMode').value = ['fuzzy', 'exact', 'regex'].includes(s.matchMode) ? s.matchMode : 'fuzzy';
@@ -72,17 +116,16 @@ function applyForm(s) {
   $('excludeContacted').checked = !!s.excludeContacted;
   $('hideUnmatched').checked = !!s.hideUnmatched;
   $('minSalaryK').value = s.minSalaryK || '';
-  $('includeWords').value = s.includeWords || '';
-  $('excludeWords').value = s.excludeWords || '';
-  $('jdExcludeWords').value = s.jdExcludeWords || '';
+  // 工作台支持多行关键词。换成单行显示时保留词条边界。
+  for (const field of wordFields) {
+    field.value = (s[field.id] || '').replace(/[\r\n]+/g, '，');
+  }
   $('maxJobs').value = s.maxJobs;
   $('delayMin').value = s.delayMin;
   $('delayMax').value = s.delayMax;
-  const isApply = s.workMode === 'apply';
-  $('go').textContent = isApply ? '搜索并自动筛选投递' : '搜索并启动筛选';
-  $('go').classList.toggle('is-apply', isApply);
+  renderMode();
   renderTodayBadge(s.dailyApplyLimit);
-  validatePopupRegex(s.matchMode);
+  updateWordFields(s.matchMode);
 }
 
 function readIntoActive() {
@@ -115,27 +158,30 @@ function readIntoActive() {
     delayMax: dmax
   });
   if (prof) prof.settings = next;
-  const isApply = next.workMode === 'apply';
-  $('go').textContent = isApply ? '搜索并自动筛选投递' : '搜索并启动筛选';
-  $('go').classList.toggle('is-apply', isApply);
-  validatePopupRegex(next.matchMode);
   return next;
 }
 
-async function save() {
-  const s = readIntoActive();
-  await chrome.storage.local.set({
-    zdtd_profiles: profiles,
-    zdtd_active_profile: activeProfileId,
-    zdtd_settings: s
-  });
-  return s;
+async function save(s = readIntoActive()) {
+  clearTimeout(saveTimer);
+  try {
+    await chrome.storage.local.set({
+      zdtd_profiles: profiles,
+      zdtd_active_profile: activeProfileId,
+      zdtd_settings: s
+    });
+    if (s === activeProfile().settings) $('saveLabel').textContent = '更改已保存';
+    return s;
+  } catch {
+    setMsg('设置未能保存，请重试');
+    return null;
+  }
 }
 
 let saveTimer = null;
 function saveDebounced() {
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => { save().catch(() => {}); }, 220);
+  $('saveLabel').textContent = '设置自动保存';
+  saveTimer = setTimeout(save, 220);
 }
 
 async function load() {
@@ -163,18 +209,17 @@ async function activeTab() {
 }
 
 $('profileSel').addEventListener('change', async () => {
+  clearTimeout(saveTimer);
+  readIntoActive();
   activeProfileId = $('profileSel').value;
-  const s = activeProfile().settings;
-  applyForm(s);
-  await chrome.storage.local.set({
-    zdtd_profiles: profiles,
-    zdtd_active_profile: activeProfileId,
-    zdtd_settings: s
-  });
+  applyForm(activeProfile().settings);
+  await save();
 });
 
 $('go').onclick = async () => {
+  if (!updateWordFields($('matchMode').value, true)) return;
   const s = await save();
+  if (!s) return;
   if (!s.keyword) {
     setMsg('请输入目标岗位关键词', false);
     $('keyword').focus();
@@ -192,7 +237,8 @@ $('go').onclick = async () => {
 };
 
 $('current').onclick = async () => {
-  await save();
+  if (!updateWordFields($('matchMode').value, true)) return;
+  if (!await save()) return;
   const tab = await activeTab();
   if (!tab || !/^https:\/\/www\.zhipin\.com\/web\/geek\/job/.test(tab.url || '')) {
     setMsg('请先打开 BOSS 直聘的职位搜索页', false);
@@ -220,24 +266,26 @@ $('resetDaily').onclick = async () => {
 let latestUpdateInfo = null;
 function renderPopupUpdate(info) {
   const btn = $('verBtn');
+  const action = $('verAction');
   const tag = $('verTag');
   const cur = getExtVersion();
   if (tag) tag.textContent = `v${cur}`;
   if (!btn) return;
   btn.disabled = false;
+  btn.setAttribute('aria-label', info?.hasUpdate ? `下载新版 v${info.remoteVersion}` : '检查更新');
   if (!info || !info.ok) {
     btn.classList.remove('has-update');
-    btn.textContent = '检查更新';
+    action.textContent = '';
     return;
   }
   latestUpdateInfo = info;
   if (info.hasUpdate) {
     btn.classList.add('has-update');
-    btn.textContent = `发现 v${info.remoteVersion}`;
+    action.textContent = `发现 v${info.remoteVersion}`;
     btn.title = `发现 GitHub 新版本 v${info.remoteVersion}，点击打开下载页面`;
   } else {
     btn.classList.remove('has-update');
-    btn.textContent = '检查更新';
+    action.textContent = '';
     btn.title = `当前已是最新 v${info.currentVersion || cur}，点击重新检查`;
   }
 }
@@ -246,7 +294,7 @@ async function checkPopupUpdate(force) {
   const btn = $('verBtn');
   if (force && btn) {
     btn.disabled = true;
-    btn.textContent = '检查中…';
+    $('verAction').textContent = '检查中…';
   }
   try {
     const res = await chrome.runtime.sendMessage({ type: 'zdtd-check-update', payload: { force: !!force } });
@@ -280,15 +328,33 @@ if ($('verBtn')) {
   };
 }
 
-$('keyword').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('go').click(); });
+$('keyword').addEventListener('keydown', (e) => {
+  // 中文输入法确认候选词时也会触发 Enter。
+  if (e.key !== 'Enter' || e.isComposing || e.keyCode === 229 || e.repeat) return;
+  e.preventDefault();
+  $('go').click();
+});
 document.addEventListener('input', (e) => {
-  if (e.target.id === 'keyword' && $('keyword').value.trim()) setMsg('');
-  if (e.target.id === 'profileSel') return;
+  if (e.target.id === 'profileSel' || e.isComposing) return;
+  if ($('msg').textContent) setMsg('');
+  updateWordFields($('matchMode').value);
+  if (e.target.id === 'workMode') renderMode();
+  saveDebounced();
+});
+document.addEventListener('compositionstart', () => clearTimeout(saveTimer));
+document.addEventListener('compositionend', () => {
+  updateWordFields($('matchMode').value);
   saveDebounced();
 });
 document.addEventListener('change', (e) => {
   if (e.target.id === 'profileSel') return;
-  save();
+  const s = readIntoActive();
+  // 输入结束后再显示实际采用的范围，不在输入过程中改写光标附近的值。
+  if (e.target.type === 'number') {
+    e.target.value = e.target.id === 'minSalaryK' && !s.minSalaryK ? '' : s[e.target.id];
+    if (e.target.id === 'delayMin') $('delayMax').value = s.delayMax;
+  }
+  save(s);
 });
 
 fillOptions();

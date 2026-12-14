@@ -127,7 +127,9 @@ async function handleBoss(route) {
     return route.fulfill({ status: 200, contentType: 'text/html;charset=utf-8', body: PAGE_HTML(prefix) });
   }
   if (p === '/wapi/zpgeek/search/joblist.json') {
-    const list = (url.searchParams.get('prefix') === 'sec' ? SEC_JOBS : JOBS).map((j) => ({
+    const scrollTest = url.searchParams.get('prefix') === 'scroll';
+    const secondPage = scrollTest && url.searchParams.get('page') === '2';
+    const list = (url.searchParams.get('prefix') === 'sec' || secondPage ? SEC_JOBS : JOBS).map((j) => ({
       encryptJobId: j.id,
       securityId: 'sec_' + j.id,
       lid: 'lid_' + j.id,
@@ -145,7 +147,7 @@ async function handleBoss(route) {
       brandLogo: j.id === 'j1' ? 'https://www.zhipin.com/mock-assets/co.svg' : '',
       bossAvatar: j.id === 'j1' ? 'https://www.zhipin.com/mock-assets/hr.svg' : ''
     }));
-    return json(route, { code: 0, message: 'Success', zpData: { hasMore: false, jobList: list } });
+    return json(route, { code: 0, message: 'Success', zpData: { hasMore: scrollTest && !secondPage, jobList: list } });
   }
   if (p === '/wapi/zpgeek/job/detail.json') {
     const sec = url.searchParams.get('securityId') || '';
@@ -287,8 +289,9 @@ try {
 
   // [5] 多方案管理 & 同公司去重 & 正则模式
   console.log('\n[5] 多配置方案 + 同公司去重 + 正则模式');
-  page.once('dialog', (d) => d.accept('高薪去重方案'));
   await page.click('#zdtd-panel .zd-prof-add');
+  await page.fill('#zdtd-panel .zd-prof-name', '高薪去重方案');
+  await page.press('#zdtd-panel .zd-prof-name', 'Enter');
   check(await page.locator('#zdtd-panel .zd-profile-sel option').count() === 2, '新建配置方案成功');
 
   await page.click('#zdtd-panel .zd-tab[data-tab="filters"]');
@@ -408,6 +411,10 @@ try {
   await page.screenshot({ path: `${SCRATCH}/v3-collapsed.png` });
   await page.click('#zdtd-pill');
   check(await page.locator('#zdtd-panel').isVisible(), '点击底部栏重新展开工作台');
+  check(await page.locator('#zdtd-results').isVisible(), '收起再展开工作台会保留原来的职位结果视图');
+  // 固定的是紧凑工作台。展开的长列表不会在滚动时被系统强制收起。
+  await page.click('#zdtd-panel .zd-toggle-results');
+  check(await page.locator('#zdtd-results').isHidden(), '手动收起职位结果后回到紧凑工作台');
 
   // 向下滚动超过工作台时，工作台自动紧贴 BOSS 固定顶栏下方吸顶跟随（不遮挡原搜索栏）
   await page.evaluate(() => {
@@ -716,6 +723,10 @@ try {
   check(searchedCnt === 1, `结果栏关键词即时过滤生效（筛选出 ${searchedCnt} 个）`);
   await mp.click('#zdtd-panel .zd-res-search-clr');
   check(await mp.locator('#zdtd-panel .zd-item').count() === restoredCnt, '清空搜索后恢复全部通过卡片');
+  await mp.fill('.zd-res-search', '不存在的职位');
+  await mp.click('.zd-reset-view');
+  check(await mp.locator('.zd-item').count() === restoredCnt && await mp.inputValue('.zd-res-search') === '',
+    '无匹配职位时可一键清除视图过滤条件');
 
   // 点击生效规则摘要胶囊直达筛选规则 Tab，验证梯队高亮与防风控预设
   await mp.locator('#zdtd-panel .zd-rule-pills .zd-rpill').first().click();
@@ -725,12 +736,42 @@ try {
   check(await mp.inputValue('#zdtd-panel .zd-dmin') === '3000' && await mp.inputValue('#zdtd-panel .zd-batch-sec') === '20', '点击「保守稳健」防风控预设一键生效');
 
   // Popup 修改薪资下限 -> BOSS 页面工作台免刷新实时同步
+  await mp.fill('.zd-inc', '前端\nReact Native');
+  await mp.locator('.zd-inc').blur();
+  await up.waitForFunction(async () => (await chrome.storage.local.get('zdtd_settings')).zdtd_settings.includeWords.includes('React Native'));
   await up.reload();
   await up.waitForSelector('#minSalaryK');
+  await up.waitForFunction(() => document.querySelector('#includeWords').value === '前端，React Native', null, { timeout: 5000 });
+  check(true, '弹窗保留工作台的多行词条边界和词组内空格');
   await up.fill('#minSalaryK', '22');
   await up.dispatchEvent('#minSalaryK', 'change');
   await mp.waitForFunction(() => document.querySelector('#zdtd-panel .zd-sal-min')?.value === '22', null, { timeout: 5000 });
   check(true, 'Popup 修改筛选参数后，已打开的 BOSS 工作台实时同步无需刷新');
+
+  console.log('\n[15] 自动加载更多时保持原生页面和隐藏卡片稳定');
+  const nested = await ctx.newPage();
+  await nested.goto('https://www.zhipin.com/web/geek/jobs?prefix=scroll');
+  await nested.waitForFunction(() => document.querySelector('.zd-st-total')?.textContent === '11');
+  await nested.selectOption('.zd-active-quick', '0');
+  await nested.evaluate(() => {
+    document.body.style.minHeight = '2500px';
+    const list = document.getElementById('list');
+    list.style.cssText = 'height:60px;overflow:auto';
+    list.addEventListener('scroll', () => {
+      if (window.scrollSample || list.scrollTop === 0) return;
+      const hidden = [...list.querySelectorAll('.zd-hidden')];
+      window.scrollSample = {
+        atEnd: list.scrollTop + list.clientHeight >= list.scrollHeight - 1,
+        stable: hidden.length > 0 && hidden.every((card) => !card.getClientRects().length)
+      };
+      fetch('/wapi/zpgeek/search/joblist.json?prefix=scroll&page=2');
+    });
+  });
+  await nested.click('.zd-start');
+  await nested.waitForFunction(() => /完成/.test(document.querySelector('.zd-status')?.textContent || ''), null, { timeout: 15000 });
+  const sample = await nested.evaluate(() => ({ ...window.scrollSample, y: scrollY, total: document.querySelector('.zd-st-total').textContent }));
+  check(sample.atEnd && sample.stable && sample.y === 0 && sample.total === '12',
+    `仅滚动内层列表，筛除职位没有闪回，成功加载第二页 ${JSON.stringify(sample)}`);
 
   console.log('\n页面 JS 错误：', consoleErrors.length ? consoleErrors : '无');
   check(consoleErrors.length === 0, '无页面脚本异常');

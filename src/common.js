@@ -352,25 +352,28 @@
   function summarizeActiveRules(settings) {
     const s = settings || DEFAULT_PROFILE_SETTINGS;
     const pills = [];
-    const activeShort = s.maxActiveRank === 0 ? '仅在线' : `≤${rankLabel(s.maxActiveRank).replace(/活跃$/, '')}`;
-    pills.push({ label: activeShort, tone: 'accent' });
-    if (s.minSalaryK > 0 && s.maxSalaryK > 0) pills.push({ label: `${s.minSalaryK}-${s.maxSalaryK}K`, tone: 'neutral' });
-    else if (s.minSalaryK > 0) pills.push({ label: `≥${s.minSalaryK}K`, tone: 'neutral' });
-    else if (s.maxSalaryK > 0) pills.push({ label: `≤${s.maxSalaryK}K`, tone: 'neutral' });
-    const incN = splitWords(s.includeWords).length;
-    if (incN) pills.push({ label: `含词 ${incN}`, tone: 'neutral' });
-    const excN = splitWords(s.excludeWords).length;
-    if (excN) pills.push({ label: `排词 ${excN}`, tone: 'neutral' });
-    const comN = splitWords(s.excludeCompanies).length;
-    if (comN) pills.push({ label: `黑名单 ${comN}`, tone: 'neutral' });
+    const activity = s.maxActiveRank === 0 ? '仅在线' : s.maxActiveRank === 10 ? '含半年前' : rankLabel(s.maxActiveRank).replace(/活跃$/, '');
+    pills.push({ label: activity, target: 'active', tone: 'accent' });
+    if (s.minSalaryK > 0 && s.maxSalaryK > 0) pills.push({ label: `${s.minSalaryK}–${s.maxSalaryK}K`, target: 'sal-min' });
+    else if (s.minSalaryK > 0) pills.push({ label: `≥${s.minSalaryK}K`, target: 'sal-min' });
+    else if (s.maxSalaryK > 0) pills.push({ label: `≤${s.maxSalaryK}K`, target: 'sal-max' });
+    if (s.aiMatchEnabled) pills.push({ label: `AI ≥${s.aiMatchMinScore}分`, tone: 'ai', target: 'ai-score' });
+    for (const [value, label, target] of [
+      [s.includeWords, '包含', 'inc'], [s.excludeWords, '排除', 'exc'],
+      [s.excludeCompanies, '排除公司', 'exc-com'], [s.jdIncludeWords, '描述包含', 'jd-inc'],
+      [s.jdExcludeWords, '描述排除', 'jd-exc']
+    ]) {
+      const count = splitWords(value).length;
+      if (count) pills.push({ label: `${label} ${count}`, target });
+    }
     if (s.excludeHunter || s.useOutsourceList || s.scanJdOutsource) {
       const flags = [];
       if (s.excludeHunter) flags.push('猎头');
       if (s.useOutsourceList || s.scanJdOutsource) flags.push('外包');
-      pills.push({ label: `拦截:${flags.join('/')}`, tone: 'warn' });
+      const target = s.excludeHunter ? 'hunter' : s.useOutsourceList ? 'outsource' : 'jd-outsource';
+      pills.push({ label: `拦截:${flags.join('/')}`, tone: 'warn', target });
     }
-    if (s.dedupeCompany) pills.push({ label: '去重', tone: 'neutral' });
-    if (s.aiMatchEnabled) pills.push({ label: `AI ≥${s.aiMatchMinScore}分`, tone: 'ai' });
+    if (s.dedupeCompany) pills.push({ label: '去重', target: 'dedupe' });
     return pills;
   }
 
@@ -416,6 +419,8 @@
   }
 
   const ICON_PATHS = {
+    pin: '<path d="M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.8"/>',
+    chevronDown: '<path d="m6 9 6 6 6-6"/>',
     dashboard: '<rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/>',
     sliders: '<line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/>',
     sparkles: '<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/><path d="M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9L19 15z"/>',

@@ -103,7 +103,7 @@
   function incBreakdown(cat) {
     if (!cat) return;
     breakdown[cat] = (breakdown[cat] || 0) + 1;
-    if (ui) ui.renderBreakdown(breakdown);
+    if (ui && running) ui.renderBreakdown(breakdown);
   }
 
   function currentSearchKey() {
@@ -1079,47 +1079,30 @@
       return false;
     }
 
-    // 先尝试触发 BOSS 原生无限滚动（临时恢复被 hideUnmatched 隐藏的卡片占位，动态查找所有真实滚动祖先容器）
-    document.documentElement.classList.add('zd-loading-more');
-    const triggerScrollLoad = async () => {
-      const cards = [...document.querySelectorAll('.job-card-box, .job-card-wrapper')].filter((c) => !c.closest('#zdtd-panel'));
-      const lastCard = cards.length ? cards[cards.length - 1] : null;
-      const scrollerSet = new Set([
-        document.scrollingElement,
-        ...document.querySelectorAll('.job-list-container, .rec-job-list, .job-list-box, .search-job-result, .page-jobs-main')
-      ].filter(Boolean));
-      for (let p = lastCard && lastCard.parentElement; p && p !== document.documentElement; p = p.parentElement) {
-        if (p.scrollHeight > p.clientHeight + 20) scrollerSet.add(p);
-      }
-      const scrollers = [...scrollerSet];
-      scrollers.forEach((el) => {
-        if (el.scrollHeight > el.clientHeight) {
-          el.scrollTop = Math.max(0, el.scrollHeight - el.clientHeight - 260);
+    // 一次滚至实际列表底部。隐藏的职位始终保持隐藏，不临时撑高页面再收回。
+    // 在工作台编辑时也不移动页面，仍可通过下方列表请求继续加载。
+    const editing = ui?.panel.contains(document.activeElement) &&
+      document.activeElement.matches('input:not([type=radio],[type=checkbox]), textarea, select');
+    if (!editing) {
+      const list = document.querySelector('.job-card-box, .job-card-wrapper, .job-card-item')?.parentElement
+        || document.querySelector('.job-list-box') || document.querySelector('.rec-job-list, .job-list-container');
+      let scroller = document.scrollingElement;
+      for (let el = list; el && el !== document.body; el = el.parentElement) {
+        if (el.scrollHeight > el.clientHeight && /^(auto|scroll)$/.test(getComputedStyle(el).overflowY)) {
+          scroller = el;
+          break;
         }
-      });
-      await waitOrStop(100);
-      scrollers.forEach((el) => {
-        el.scrollTop = el.scrollHeight;
-        el.dispatchEvent(new Event('scroll', { bubbles: true }));
-      });
-      window.scrollTo(0, document.documentElement.scrollHeight);
-      window.dispatchEvent(new Event('scroll'));
-      if (lastCard) {
-        try { lastCard.scrollIntoView({ block: 'end' }); } catch (e) { /* ignore */ }
       }
-    };
-
-    try {
-      await triggerScrollLoad();
+      if (scroller) scroller.scrollTop = scroller.scrollHeight;
+      const target = scroller === document.scrollingElement ? window : scroller;
+      target.dispatchEvent(new Event('scroll', { bubbles: true }));
       for (let i = 0; i < 6; i++) {
         if (stopFlag) return false;
         await waitOrStop(380);
         scanDom();
         if (jobs.size > before) return true;
-        if (i === 2) await triggerScrollLoad();
+        if (i === 2) target.dispatchEvent(new Event('scroll', { bubbles: true }));
       }
-    } finally {
-      document.documentElement.classList.remove('zd-loading-more');
     }
 
     // 若 BOSS 原生 DOM 无限滚动未触发（例如前几页全部被隐藏或滚动监听未响应），直接用同源列表接口翻下一页
@@ -1545,8 +1528,7 @@
         ui.showToast(`已切换到配置方案「${found.name}」`, { tone: 'ok' });
         addLog('pass', '方案', `已切换配置方案「${found.name}」`);
       },
-      onProfileAdd() {
-        const name = window.prompt('输入新方案名称（将复制当前配置）：', `方案 ${profiles.length + 1}`);
+      onProfileAdd(name) {
         if (!name || !name.trim()) return;
         settings = sanitizeSettings(ui.readSettings(settings));
         const np = createProfile(name.trim(), settings);
@@ -1557,10 +1539,9 @@
         ui.showToast(`已新建方案「${np.name}」`, { tone: 'ok' });
         addLog('pass', '方案', `已新建方案「${np.name}」`);
       },
-      onProfileRename() {
+      onProfileRename(name) {
         const cur = profiles.find((p) => p.id === activeProfileId);
         if (!cur) return;
-        const name = window.prompt('重命名当前方案：', cur.name);
         if (!name || !name.trim()) return;
         cur.name = name.trim();
         ui.renderProfiles(profiles, activeProfileId);
@@ -1570,7 +1551,7 @@
       onProfileDelete() {
         if (profiles.length <= 1) return;
         const cur = profiles.find((p) => p.id === activeProfileId);
-        if (!cur || !window.confirm(`确定删除配置方案「${cur.name}」？`)) return;
+        if (!cur) return;
         profiles = profiles.filter((p) => p.id !== activeProfileId);
         activeProfileId = profiles[0].id;
         settings = sanitizeSettings(profiles[0].settings);

@@ -2,58 +2,54 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
+  <title>活跃度助手</title>
   <link rel="stylesheet" href="popup.css" />
 </head>
 <body>
   <header class="hd">
     <div class="brand">
       <img class="brand-logo" src="../assets/icon-48.png" alt="" />
-      <div>
-        <div class="title-row">
-          <span class="title">Boss 活跃度求职助手</span>
-          <span class="ver-tag" id="verTag">v0.2.12</span>
-          <button type="button" class="ver-btn" id="verBtn" title="检查 GitHub 最新版本">检查更新</button>
-        </div>
-        <div class="subtitle">HR 活跃度筛选 · 外包拦截 · AI 匹配投递</div>
-      </div>
+      <h1>活跃度助手</h1>
+      <button type="button" class="version" id="verBtn" title="检查 GitHub 最新版本" aria-label="检查更新">
+        <span id="verTag"></span>
+        <span id="verAction"></span>
+      </button>
     </div>
-    <div class="hd-right">
-      <div class="profile-pill">
-        <span class="lbl">方案</span>
-        <select id="profileSel" aria-label="配置方案"></select>
+    <div class="today-wrap">
+      <div class="today">
+        <span id="accountName"></span>
+        <span id="todayBadge"></span>
+        <progress id="dailyProgress" aria-label="今日投递进度" value="0"></progress>
       </div>
-      <div class="today-wrap">
-        <span class="today" id="todayBadge">今日投递 0/50</span>
-        <button type="button" class="today-reset" id="resetDaily" title="清零今日投递计数">清零</button>
-      </div>
+      <button type="button" id="resetDaily" title="清零今日投递计数" aria-label="清零今日投递计数"></button>
+    </div>
+    <div class="profile-wrap">
+      <span id="icoProfile"></span>
+      <select id="profileSel" aria-label="切换筛选方案"></select>
     </div>
   </header>
 
   <main class="grid">
-    <!-- 左卡片：目标与模式 -->
-    <section class="card">
-      <div class="card-hd">
-        <span class="card-ico" id="icoSearch"></span>
-        <span>求职目标与活跃度</span>
-      </div>
-
+    <section aria-labelledby="searchTitle">
+      <h2 id="searchTitle"><span id="icoSearch"></span>求职目标</h2>
       <div class="field">
-        <label for="keyword">目标岗位关键词</label>
-        <input id="keyword" placeholder="如：前端开发 / Java / 产品经理" />
+        <label for="keyword">目标职位</label>
+        <div class="search">
+          <span id="searchIcon"></span>
+          <input id="keyword" type="search" placeholder="输入岗位，如前端开发" autocomplete="off" autofocus />
+        </div>
       </div>
-
-      <div class="row2">
+      <div class="row">
         <div class="field">
           <label for="city">工作城市</label>
           <select id="city"></select>
         </div>
         <div class="field">
-          <label for="maxActiveRank">HR 活跃度要求</label>
+          <label for="maxActiveRank">HR 活跃度</label>
           <select id="maxActiveRank"></select>
         </div>
       </div>
-
-      <div class="row2">
+      <div class="row">
         <div class="field">
           <label for="workMode">执行模式</label>
           <select id="workMode">
@@ -62,7 +58,7 @@
           </select>
         </div>
         <div class="field">
-          <label for="matchMode">关键词匹配方式</label>
+          <label for="matchMode">关键词匹配</label>
           <select id="matchMode">
             <option value="fuzzy">模糊包含</option>
             <option value="exact">精确匹配</option>
@@ -70,67 +66,71 @@
           </select>
         </div>
       </div>
-
-      <div class="switch-grid">
-        <label class="sw-item"><span>排除猎头代招</span><span class="sw-ctrl"><input type="checkbox" id="excludeHunter" /><span class="sw-track"></span></span></label>
-        <label class="sw-item"><span>内置外包库</span><span class="sw-ctrl"><input type="checkbox" id="useOutsourceList" /><span class="sw-track"></span></span></label>
-        <label class="sw-item"><span>排除已沟通</span><span class="sw-ctrl"><input type="checkbox" id="excludeContacted" /><span class="sw-track"></span></span></label>
-        <label class="sw-item"><span>隐藏不符卡片</span><span class="sw-ctrl"><input type="checkbox" id="hideUnmatched" /><span class="sw-track"></span></span></label>
+      <div class="switches">
+        <label><span>排除猎头代招</span><input type="checkbox" id="excludeHunter" /></label>
+        <label title="按内置外包公司名单筛选"><span>排除外包公司</span><input type="checkbox" id="useOutsourceList" /></label>
+        <label><span>排除已沟通</span><input type="checkbox" id="excludeContacted" /></label>
+        <label><span>隐藏不符职位</span><input type="checkbox" id="hideUnmatched" /></label>
       </div>
     </section>
 
-    <!-- 右卡片：快速条件与节奏 -->
-    <section class="card">
-      <div class="card-hd">
-        <span class="card-ico" id="icoFilter"></span>
-        <span>核心条件与运行节奏</span>
+    <section aria-labelledby="rulesTitle">
+      <h2 id="rulesTitle"><span id="icoFilter"></span>筛选条件<small>多个关键词用逗号分隔</small></h2>
+      <div class="field">
+        <label for="includeWords">职位名包含</label>
+        <input id="includeWords" type="search" placeholder="前端，React，Vue" autocomplete="off" />
       </div>
-
-      <div class="row2">
+      <div class="field">
+        <label for="excludeWords">职位名排除</label>
+        <input id="excludeWords" type="search" placeholder="实习，兼职" autocomplete="off" />
+      </div>
+      <div class="field">
+        <label for="jdExcludeWords">职位描述排除</label>
+        <input id="jdExcludeWords" type="search" placeholder="驻场，外派，大小周" autocomplete="off" />
+      </div>
+      <div class="row">
         <div class="field">
-          <label for="minSalaryK">薪资上限 ≥ (K)</label>
-          <input id="minSalaryK" type="number" min="0" placeholder="0 表示不限" />
+          <label for="minSalaryK">薪资上限至少</label>
+          <div class="with-unit">
+            <input id="minSalaryK" type="number" min="0" max="999" placeholder="不限" aria-label="薪资上限至少（千元）" />
+            <span>K</span>
+          </div>
         </div>
         <div class="field">
-          <label for="maxJobs">本轮最多检查职位数</label>
-          <input id="maxJobs" type="number" min="1" />
+          <label for="maxJobs">每轮最多检查</label>
+          <div class="with-unit">
+            <input id="maxJobs" type="number" min="1" max="2000" />
+            <span>个</span>
+          </div>
         </div>
       </div>
-
       <div class="field">
-        <label for="includeWords">职位名包含（逗号分隔）</label>
-        <input id="includeWords" placeholder="如：前端,React,TypeScript" />
-      </div>
-
-      <div class="field">
-        <label for="excludeWords">职位名排除（逗号分隔）</label>
-        <input id="excludeWords" placeholder="如：实习,销售,兼职" />
-      </div>
-
-      <div class="field">
-        <label for="jdExcludeWords">JD 正文排除（逗号分隔）</label>
-        <input id="jdExcludeWords" placeholder="如：驻场,外派,大小周" />
-      </div>
-
-      <div class="field">
-        <label>详情请求间隔 (ms)</label>
-        <div class="row2">
-          <input id="delayMin" type="number" min="300" title="最小间隔ms" />
-          <input id="delayMax" type="number" min="300" title="最大间隔ms" />
+        <label for="delayMin">详情请求间隔</label>
+        <div class="interval">
+          <div class="with-unit">
+            <input id="delayMin" type="number" min="300" max="60000" aria-label="最小请求间隔（毫秒）" />
+            <span>ms</span>
+          </div>
+          <span>至</span>
+          <div class="with-unit">
+            <input id="delayMax" type="number" min="300" max="120000" aria-label="最大请求间隔（毫秒）" />
+            <span>ms</span>
+          </div>
         </div>
       </div>
     </section>
   </main>
 
-  <footer class="ft">
-    <div class="ft-info">
+  <footer>
+    <div class="feedback" role="status" aria-live="polite">
       <div id="msg"></div>
-      <div class="tip">学历 / 规模 / AI 匹配打分与实时日志可在 BOSS 页面上方工作台配置</div>
+      <div class="hint">
+        <span id="saveStatus"><span id="saveIcon"></span><span id="saveLabel">设置自动保存</span></span>
+        <span id="tip">在 BOSS 工作台设置更多筛选条件</span>
+      </div>
     </div>
-    <div class="ft-actions">
-      <button id="current" type="button" class="btn">在当前 BOSS 页启动</button>
-      <button id="go" type="button" class="btn primary">搜索并启动筛选</button>
-    </div>
+    <button id="current" type="button" class="btn" title="使用已打开的 BOSS 职位列表">在当前页筛选</button>
+    <button id="go" type="button" class="btn primary" title="按目标职位和城市搜索，在职位框中可按 Enter 启动"><span id="goLabel">搜索并筛选</span><span id="goIcon"></span></button>
   </footer>
 
   <script src="../src/common.js"></script>
