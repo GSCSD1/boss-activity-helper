@@ -323,7 +323,7 @@ test('parseAiReplies 解析 JSON 数组、对象包裹与编号列表', () => {
 test('parseAiReplies 去重、去引号并限制条数', () => {
   const list = ZD.parseAiReplies('["“同一条回复”","同一条回复","第三条","第四条","第五条","第六条"]', 3);
   assert.deepStrictEqual([...list], ['同一条回复', '第三条', '第四条']);
-  assert.strictEqual(ZD.DEFAULT_PROFILE_SETTINGS.aiReplyEnabled, false);
+  assert.strictEqual(ZD.DEFAULT_PROFILE_SETTINGS.aiReplyEnabled, true);
   assert.strictEqual(ZD.DEFAULT_PROFILE_SETTINGS.aiReplyStyle, 'warm');
   assert.ok(ZD.DEFAULT_REPLY_PROMPT.includes('{{chat}}'));
   assert.ok(ZD.REPLY_STYLES.some((x) => x.value === 'pro'));
@@ -342,4 +342,30 @@ test('sanitizeSettings 规范化聊天回复助手配置', () => {
   assert.strictEqual(s.aiReplyPrompt, ZD.DEFAULT_REPLY_PROMPT);
   assert.strictEqual(ZD.sanitizeSettings({ aiReplyStyle: 'pro' }).aiReplyStyle, 'pro');
   assert.strictEqual(ZD.sanitizeSettings({ aiReplyPrompt: 'y'.repeat(5000) }).aiReplyPrompt.length, 4000);
+});
+
+test('城市分组数据覆盖 6 大页签、15 个热门城市与 BOSS cityGroup 动态解析', () => {
+  assert.strictEqual(ZD.HOT_CITIES.length, 15);
+  assert.deepStrictEqual(
+    [...ZD.HOT_CITIES].map(([n]) => n),
+    ['全国', '北京', '上海', '广州', '深圳', '杭州', '天津', '西安', '苏州', '武汉', '厦门', '长沙', '成都', '郑州', '重庆']
+  );
+  assert.deepStrictEqual(
+    [...ZD.CITY_TABS].map((t) => t.label),
+    ['热门城市', 'ABCDE', 'FGHJ', 'KLMN', 'PQRST', 'WXYZ']
+  );
+  assert.ok(ZD.CITIES.length >= 360);
+  assert.strictEqual(ZD.getCityName('100010000'), '全国');
+  assert.strictEqual(ZD.getCityName('101070300'), '鞍山');
+  assert.strictEqual(ZD.getCityName('101280700'), '珠海');
+
+  const parsed = ZD.parseBossCityGroupMap({
+    zpData: {
+      cityGroup: [
+        { firstChar: 'A', cityList: [{ name: '鞍山', code: 101070300 }, { name: '测试新城', code: 199990100 }] }
+      ]
+    }
+  });
+  assert.deepStrictEqual([...parsed.extra].map((x) => [x[0], x[1]]), [['测试新城', '199990100']]);
+  assert.deepStrictEqual([...parsed.byLetter.A].map((x) => [x[0], x[1]]), [['测试新城', '199990100']]);
 });

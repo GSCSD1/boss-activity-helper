@@ -8,22 +8,22 @@
 }
 
 .zdq-root {
-  --zdq-bg: #fbfaf6;
+  --zdq-bg: #f7f8fa;
   --zdq-surface: #ffffff;
-  --zdq-paper: #f6f4ed;
-  --zdq-ink: #16211d;
-  --zdq-ink-2: #4b5751;
-  --zdq-ink-3: #7c867f;
-  --zdq-line: #e7e5dc;
-  --zdq-line-strong: #cfccc0;
-  --zdq-jade: #0f6f63;
-  --zdq-jade-deep: #0a544a;
-  --zdq-jade-soft: #e8f3ef;
-  --zdq-jade-line: #a9d6c9;
-  --zdq-amber: #a2620f;
-  --zdq-amber-soft: #fbf1e1;
-  --zdq-amber-line: #ecd2a6;
-  --zdq-danger: #b03a2e;
+  --zdq-paper: #f1f3f5;
+  --zdq-ink: #111827;
+  --zdq-ink-2: #4b5563;
+  --zdq-ink-3: #6b7280;
+  --zdq-line: #e5e7eb;
+  --zdq-line-strong: #d1d5db;
+  --zdq-jade: #00a6a7;
+  --zdq-jade-deep: #008e8f;
+  --zdq-jade-soft: #eef9f9;
+  --zdq-jade-line: #b2e2e2;
+  --zdq-amber: #c27803;
+  --zdq-amber-soft: #fef6e7;
+  --zdq-amber-line: #f3d299;
+  --zdq-danger: #dc2626;
   --zdq-ease: cubic-bezier(.22, 1, .36, 1);
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
     "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
@@ -62,42 +62,46 @@
 
 /* ------------------------------------------------------------------ 悬浮球 */
 .zdq-fab {
+  pointer-events: auto;
   position: fixed;
-  right: 20px;
-  bottom: 96px;
-  z-index: 2147483000;
-  width: 50px;
-  height: 50px;
-  padding: 0;
-  border: 1px solid rgba(255, 255, 255, .2);
-  border-radius: 18px;
-  display: grid;
-  place-items: center;
+  right: 24px;
+  bottom: 84px;
+  z-index: 2147483647;
+  height: 44px;
+  padding: 0 16px;
+  gap: 7px;
+  border: 1px solid rgba(255, 255, 255, .22);
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
   cursor: pointer;
-  background:
-    radial-gradient(90% 90% at 80% 0%, rgba(96, 226, 200, .28), transparent 60%),
-    linear-gradient(150deg, #108074, #0a544a);
+  background: var(--zdq-jade);
   box-shadow:
-    0 12px 28px rgba(10, 84, 74, .34),
-    0 2px 8px rgba(16, 33, 29, .18);
+    0 10px 26px rgba(0, 142, 143, .36),
+    0 2px 8px rgba(17, 24, 39, .14);
   transition:
-    transform .25s var(--zdq-ease),
-    border-radius .25s var(--zdq-ease),
-    box-shadow .25s var(--zdq-ease);
+    transform .26s cubic-bezier(0.34, 1.45, 0.64, 1),
+    background-color .16s ease,
+    box-shadow .22s var(--zdq-ease);
 }
 
 .zdq-fab svg {
-  width: 22px;
-  height: 22px;
+  width: 17px;
+  height: 17px;
+  flex-shrink: 0;
 }
 
 .zdq-fab:hover {
   transform: translateY(-2px);
-  border-radius: 22px;
+  background: var(--zdq-jade-deep);
   box-shadow:
-    0 16px 34px rgba(10, 84, 74, .4),
-    0 3px 10px rgba(16, 33, 29, .2);
+    0 14px 32px rgba(0, 142, 143, .42),
+    0 3px 10px rgba(17, 24, 39, .18);
 }
 
 .zdq-fab:active {
@@ -147,10 +151,11 @@
 
 /* -------------------------------------------------------------------- 面板 */
 .zdq-panel {
+  pointer-events: auto;
   position: fixed;
-  right: 20px;
-  bottom: 158px;
-  z-index: 2147483000;
+  right: 24px;
+  bottom: 140px;
+  z-index: 2147483647;
   width: 384px;
   max-width: calc(100vw - 32px);
   max-height: min(660px, calc(100vh - 188px));
@@ -310,13 +315,50 @@
 .zdq-ctx {
   flex: none;
   display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--zdq-jade-line);
+  background: var(--zdq-jade-soft);
+}
+.zdq-ctx-row {
+  display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 8px 10px;
-  border-radius: 12px;
-  border: 1px solid #d3e7e0;
-  background: var(--zdq-jade-soft);
+}
+.zdq-ctx-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.zdq-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 21px;
+  padding: 0 7px;
+  border-radius: 999px;
+  border: 1px solid var(--zdq-line);
+  background: var(--zdq-surface);
+  color: var(--zdq-ink-3);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+}
+button.zdq-pill {
+  cursor: pointer;
+  transition: background-color .15s, border-color .15s, color .15s;
+}
+button.zdq-pill:hover {
+  border-color: var(--zdq-jade-line);
+  color: var(--zdq-jade-deep);
+}
+.zdq-pill.is-ok {
+  background: var(--zdq-surface);
+  border-color: var(--zdq-jade-line);
+  color: var(--zdq-jade-deep);
+  font-weight: 600;
 }
 
 .zdq-ctx-main {

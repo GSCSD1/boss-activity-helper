@@ -36,14 +36,14 @@
         "src/chat.css"
       ],
       "matches": [
-        "https://www.zhipin.com/*"
+        "https://*.zhipin.com/*"
       ]
     }
   ],
   "content_scripts": [
     {
       "matches": [
-        "https://www.zhipin.com/*"
+        "https://*.zhipin.com/*"
       ],
       "js": [
         "src/hook.js"
@@ -68,7 +68,7 @@
     },
     {
       "matches": [
-        "https://www.zhipin.com/web/geek/chat*"
+        "https://*.zhipin.com/*"
       ],
       "js": [
         "src/common.js",

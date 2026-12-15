@@ -1,10 +1,11 @@
 // BOSS 职位页工作台、折叠控制条和结果视图。
 (function (global) {
   const {
-    ACTIVE_LEVELS, CITIES, DEGREES, SCALES, EXPERIENCES, OUTSOURCE_COMPANIES,
+    ACTIVE_LEVELS, CITIES, getCityName, parseBossCityGroups, parseBossCityGroupMap, buildCityOptionsHtml, mountCityDialog,
+    DEGREES, SCALES, EXPERIENCES, OUTSOURCE_COMPANIES,
     AI_PRESETS, DEFAULT_GREETING_PROMPT, DEFAULT_MATCH_PROMPT, DEFAULT_REPLY_PROMPT,
     REPLY_STYLES, DEFAULT_PROFILE_SETTINGS,
-    splitWords, escapeHtml, getExtVersion, icon, extAlive, storageSet
+    splitWords, escapeHtml, getExtVersion, icon, extAlive, storageGet, storageSet
   } = global.ZD;
   const { validatePatterns } = global.ZDFilters;
 
@@ -227,8 +228,9 @@
 
           <div class="zd-cmd-card">
             <div class="zd-cmd-search">
-              <span class="zd-location">${icon('pin', 16)}</span>
-              <select class="zd-city" title="选择城市" aria-label="工作城市">${cityOpts}</select>
+              <span class="zd-location" title="选择工作城市">${icon('pin', 16)}</span>
+              <button type="button" class="zd-city-btn" title="选择工作城市" aria-label="选择工作城市" aria-haspopup="dialog"><span class="zd-city-lbl">北京</span>${icon('chevronDown', 13)}</button>
+              <select class="zd-city" title="选择城市" aria-label="工作城市" hidden>${cityOpts}</select>
               <input class="zd-kw" aria-label="目标职位" autocomplete="off" placeholder="输入职位名称，如前端开发" />
               <button type="button" class="zd-kw-clear" aria-label="清空职位名称" title="清空职位名称 (Esc)">${icon('close', 14)}</button>
               <button type="button" class="zd-btn zd-search" title="搜索新职位并按当前模式运行 (Enter)">${icon('search', 16)}<span>搜索并筛选</span></button>
@@ -310,6 +312,10 @@
                     <option value="salary">薪资上限优先</option>
                     <option value="ai">AI 评分优先</option>
                   </select>
+                </div>
+                <div class="zd-view-seg" role="group" aria-label="职位展示模式">
+                  <button type="button" class="zd-view-btn active" data-view="deck" title="横向折叠叠牌（单排省高度，悬停弹性展开）">叠牌</button>
+                  <button type="button" class="zd-view-btn" data-view="list" title="纵向单行折叠列表">列表</button>
                 </div>
               </div>
             </div>
@@ -501,21 +507,8 @@
           </div>
         </div>
 
-        <!-- TAB 3: 投递 & AI（横向双栏卡片布局） -->
+        <!-- TAB 3: 投递 & AI（横向双栏卡片布局，直奔配置） -->
         <div class="zd-pane" role="tabpanel" data-pane="ai">
-          <div class="zd-ai-hero">
-            <div class="zd-ai-hero-main">
-              <span class="zd-ai-hero-badge">${icon('sparkles', 12)}AI 工作流</span>
-              <h3>让模型替你读懂岗位，也替你想好开场白</h3>
-              <p>连接任意 OpenAI 兼容接口，密钥只保存在这台设备上。</p>
-            </div>
-            <ol class="zd-ai-steps" aria-hidden="true">
-              <li><i>1</i><span>读简历</span></li>
-              <li><i>2</i><span>比岗位</span></li>
-              <li><i>3</i><span>写开场</span></li>
-              <li><i>4</i><span>回消息</span></li>
-            </ol>
-          </div>
           <div class="zd-bento-grid2">
             <div class="zd-col-stack">
               <div class="zd-group">
@@ -744,6 +737,8 @@
           </div>
         </div>
       </dialog>
+
+      <dialog class="zd-city-dialog" aria-label="请选择城市"></dialog>
     `;
 
     // 品牌图片失败回退到矢量图标
@@ -760,6 +755,7 @@
     slot.appendChild(panel);
 
     function mountPanelInFlow() {
+      // 紧贴页面最顶部布局（BOSS 顶部导航与搜索栏在展开态下自动隐藏，下方直接衔接原生职位列表）
       const beforeSelectors = ['.page-jobs-main', '.search-job-result', '.job-list-container', '.rec-job-list', '.job-list-box'];
       for (const sel of beforeSelectors) {
         const anchor = document.querySelector(sel);
@@ -768,23 +764,20 @@
           return;
         }
       }
-      const afterSelectors = ['.search-condition-wrapper', '.condition-wrap', '.filter-box'];
-      for (const sel of afterSelectors) {
-        const anchor = document.querySelector(sel);
-        if (anchor && anchor.parentNode && anchor !== slot && !slot.contains(anchor)) {
-          if (anchor.nextElementSibling !== slot) anchor.insertAdjacentElement('afterend', slot);
-          return;
-        }
-      }
       if (!slot.parentNode) document.body.prepend(slot);
     }
     mountPanelInFlow();
+
+    function syncTopMode() {
+      document.body?.classList.toggle('zdtd-top-mode', !isCollapsed);
+    }
 
     const $ = (s) => panel.querySelector(s);
     const $$ = (s) => [...panel.querySelectorAll(s)];
 
     // 紧凑工作台吸顶时沿用原尺寸。长表单和展开的结果随页面滚动，只吸附导航。
     let isCollapsed = false;
+    syncTopMode();
     let resultsExpanded = false;
     let isStuck = false;
     let stickyRaf = 0;
@@ -792,65 +785,52 @@
     let headerDirty = true;
     let topOffset = 0;
     const headerSelector = [
-      'header', '#header', '.job-search-wrapper', '.search-condition-wrapper',
-      '.condition-wrap', '.filter-box', 'body > div', '#wrap > div', '#main > div'
+      'header', '#header', '.job-search-wrapper', '.job-search-box', '.search-job-box',
+      '.search-condition-wrapper', '.condition-wrap', '.filter-box',
+      'body > div', '#wrap > div', '#main > div'
     ].join(', ');
 
     function measureHeaderBottom() {
-      // 仅在挂载或站点结构变化时更新候选节点，滚动时不遍历页面。
-      if (headerDirty) {
-        headerNodes = [...document.querySelectorAll(headerSelector)].filter((el) =>
-          el !== pill && el !== toastHost && !el.contains(slot) && !slot.contains(el));
-        headerDirty = false;
-      }
-      let bottom = 0;
-      for (const el of headerNodes) {
-        const st = getComputedStyle(el);
-        if ((st.position !== 'fixed' && st.position !== 'sticky') || st.visibility === 'hidden' || st.opacity === '0') continue;
-        const r = el.getBoundingClientRect();
-        if (r.width >= innerWidth * .45 && r.top <= 160 && r.height >= 24 && r.height <= 220 && r.bottom <= 240) {
-          bottom = Math.max(bottom, r.bottom);
-        }
-      }
-      return Math.ceil(bottom) + 6;
+      // 插件展开时直接填充页面最顶部（y=0），下方只保留 BOSS 原生职位列表
+      return 0;
     }
 
     function releasePanel() {
       if (!isStuck) return;
       isStuck = false;
-      panel.classList.remove('zd-stuck');
+      panel.classList.remove('zd-stuck', 'zd-stuck-flush');
       slot.style.height = '';
-      panel.style.left = panel.style.width = panel.style.top = '';
+      panel.style.left = panel.style.width = panel.style.top = panel.style.maxHeight = '';
     }
 
     function syncStickyNow() {
       stickyRaf = 0;
       if (!slot.isConnected || isCollapsed) return;
       const rect = slot.getBoundingClientRect();
-      const height = panel.getBoundingClientRect().height;
       const offset = measureHeaderBottom();
-      const compact = activeTab === 'dashboard' && !resultsExpanded && rect.width >= 960 &&
-        height <= (innerHeight - offset) * .42;
-      // 退出吸顶多留 10px 回差。在这段区间贴合插槽坐标，切换定位时没有位移。
-      const pin = compact && rect.top <= offset + (isStuck ? 10 : 0);
+      // 整个工作台直接吸附置顶定住（含所有页签与展开结果），退出吸顶留 10px 滞回防抖，绝不闪烁或跳动原生列表
+      const pin = rect.top <= offset + (isStuck ? 10 : 0);
       if (topOffset !== offset) {
         topOffset = offset;
         slot.style.setProperty('--zd-sticky-top', offset + 'px');
       }
       if (pin) {
         const top = Math.max(rect.top, offset) + 'px';
-        if (slot.style.height !== height + 'px') slot.style.height = height + 'px';
-        if (panel.style.left !== rect.left + 'px') panel.style.left = rect.left + 'px';
-        if (panel.style.width !== rect.width + 'px') panel.style.width = rect.width + 'px';
-        if (panel.style.top !== top) panel.style.top = top;
+        const maxH = Math.max(220, innerHeight - offset - 12) + 'px';
         if (!isStuck) {
+          slot.style.height = panel.getBoundingClientRect().height + 'px';
           isStuck = true;
           panel.classList.add('zd-stuck');
         }
+        panel.classList.add('zd-stuck-flush');
+        if (panel.style.left !== rect.left + 'px') panel.style.left = rect.left + 'px';
+        if (panel.style.width !== rect.width + 'px') panel.style.width = rect.width + 'px';
+        if (panel.style.top !== top) panel.style.top = top;
+        if (panel.style.maxHeight !== maxH) panel.style.maxHeight = maxH;
       } else {
         releasePanel();
       }
-      pill.classList.toggle('zd-show', !pin && rect.bottom < offset - 10);
+      pill.classList.toggle('zd-show', false);
     }
 
     function scheduleStickySync(e) {
@@ -868,6 +848,7 @@
 
     function setCollapsed(v, persist) {
       isCollapsed = !!v;
+      syncTopMode();
       if (isCollapsed) releasePanel();
       panel.classList.toggle('zd-collapsed', isCollapsed);
       slot.hidden = isCollapsed;
@@ -901,12 +882,37 @@
 
     function setResultsExpanded(exp) {
       resultsExpanded = !!exp;
-      if (resultsExpanded) releasePanel();
       $('.zd-results-wrap').classList.toggle('is-collapsed', !resultsExpanded);
       $('.zd-toggle-results').setAttribute('aria-expanded', String(resultsExpanded));
-      revealPanel();
+      scheduleStickySync();
     }
     $('.zd-toggle-results').onclick = () => setResultsExpanded(!resultsExpanded);
+
+    // 横向叠牌（默认） / 纵向列表切换 + 滚轮横向丝滑滚动
+    let cardViewMode = 'deck';
+    $$('.zd-view-btn').forEach((btn) => {
+      btn.onclick = () => {
+        cardViewMode = btn.dataset.view === 'list' ? 'list' : 'deck';
+        $$('.zd-view-btn').forEach((x) => x.classList.toggle('active', x === btn));
+        const grid = $('.zd-results > .zd-job-grid');
+        if (grid) grid.classList.toggle('is-list', cardViewMode === 'list');
+      };
+    });
+    const resultsBox = $('.zd-results');
+    if (resultsBox) {
+      resultsBox.addEventListener('wheel', (e) => {
+        if (cardViewMode !== 'deck' || e.ctrlKey) return;
+        if (resultsBox.scrollWidth <= resultsBox.clientWidth + 2) return;
+        if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+          const atLeft = resultsBox.scrollLeft <= 0 && e.deltaY < 0;
+          const atRight = resultsBox.scrollLeft + resultsBox.clientWidth >= resultsBox.scrollWidth - 1 && e.deltaY > 0;
+          if (!atLeft && !atRight) {
+            e.preventDefault();
+            resultsBox.scrollLeft += e.deltaY;
+          }
+        }
+      }, { passive: false });
+    }
 
     // -------------------------------------------------------- Tab 切换与日志过滤
     const tabs = $$('.zd-tab');
@@ -967,17 +973,71 @@
     $('.zd-copy-logs').onclick = () => callbacks.onCopyLogs && callbacks.onCopyLogs(logFilter);
 
     // -------------------------------------------------------- 辅助控件与微交互状态同步
+    let extraCitiesCache = [];
+    function syncCityBtnLabel(code) {
+      const lbl = $('.zd-city-lbl');
+      const btn = $('.zd-city-btn');
+      if (!lbl || !btn) return;
+      const name = getCityName(code, extraCitiesCache);
+      lbl.textContent = name;
+      btn.title = `工作城市：${name}（点击切换）`;
+    }
+
     function ensureCityOption(code) {
       const sel = $('.zd-city');
       if (!code || !sel) return;
       if (![...sel.options].some((o) => o.value === code)) {
         const opt = document.createElement('option');
         opt.value = code;
-        opt.textContent = `当前城市(${code})`;
+        opt.textContent = getCityName(code, extraCitiesCache);
         sel.appendChild(opt);
       }
       sel.value = code;
+      syncCityBtnLabel(code);
     }
+
+    const cityPicker = mountCityDialog($('.zd-city-dialog'), {
+      getSelectedCode: () => $('.zd-city').value,
+      getTrigger: () => $('.zd-city-btn'),
+      onSelect: (code) => {
+        ensureCityOption(code);
+        $('.zd-city').dispatchEvent(new Event('change', { bubbles: true }));
+      }
+    });
+    $('.zd-city-btn').onclick = () => cityPicker && cityPicker.open();
+    $('.zd-location').onclick = () => cityPicker && cityPicker.open();
+    $('.zd-city').addEventListener('change', () => syncCityBtnLabel($('.zd-city').value));
+
+    function applyExtraCities(extra, byLetter) {
+      const sel = $('.zd-city');
+      if (Array.isArray(extra) && extra.length) {
+        extraCitiesCache = extra;
+        if (sel) {
+          const cur = sel.value;
+          sel.innerHTML = buildCityOptionsHtml(extra);
+          if (cur) ensureCityOption(cur);
+        }
+      }
+      if (byLetter && cityPicker) cityPicker.setExtraByLetter(byLetter);
+    }
+
+    (async function hydrateAllBossCities() {
+      try {
+        const raw = await storageGet(['zdtd_cities_cache']);
+        const cached = raw && raw.zdtd_cities_cache;
+        if (cached && Array.isArray(cached.extra) && Date.now() - Number(cached.ts || 0) < 7 * 86400 * 1000) {
+          applyExtraCities(cached.extra, cached.byLetter);
+          return;
+        }
+        if (!/(?:^|\.)zhipin\.com$/i.test(location.hostname || '')) return;
+        const resp = await fetch('/wapi/zpCommon/data/cityGroup.json', { credentials: 'include' });
+        if (!resp || !resp.ok) return;
+        const data = await resp.json();
+        const parsed = parseBossCityGroupMap(data);
+        applyExtraCities(parsed.extra, parsed.byLetter);
+        storageSet({ zdtd_cities_cache: { extra: parsed.extra, byLetter: parsed.byLetter, ts: Date.now() } }).catch(() => {});
+      } catch (e) { /* ignore offline */ }
+    })();
 
     function syncActiveTierVisual(rank) {
       const r = String(rank);
@@ -1704,7 +1764,7 @@
     const sending = new Set();
 
     function jobCardSig(j) {
-      return `${j.activeText || ''}|${j.activeRank ?? ''}|${j.aiScore ?? ''}|${j.aiReason || ''}|${j.applied ? 1 : 0}`;
+      return `${j.activeText || ''}|${j.activeRank ?? ''}|${j.aiScore ?? ''}|${j.aiReason || ''}|${j.applied ? 1 : 0}|${(j.jd || '').length}`;
     }
 
     function jobInfoSig(j) {
@@ -1723,41 +1783,44 @@
     }
 
     function buildJobCard(j, jobUrlFn) {
-      const tags = [j.city, j.exp, j.degree, j.scale].filter(Boolean)
-        .slice(0, 3)
-        .map((t) => `<span class="zd-meta-tag">${esc(t)}</span>`).join('');
+      const kickerText = [j.degree, j.exp, j.scale].filter(Boolean).join(' · ') || (j.city || '招聘中');
+      const chipTags = [j.exp, j.degree, j.scale].filter(Boolean)
+        .map((t) => `<span class="zd-deck-tag">${esc(t)}</span>`).join('');
       const el = document.createElement('div');
       el.className = 'zd-item';
       el.dataset.jobId = j.id;
       el.innerHTML = `
-        <div class="zd-item-hd">
-          ${logoHtml(j)}
-          <div class="zd-item-title-col">
-            <div class="zd-item-title-row">
-              <a class="zd-name" href="${esc(jobUrlFn(j))}" target="_blank" rel="noopener" title="${esc(j.name)}">${esc(j.name)}</a>
-              <span class="zd-sal2">${esc(j.salary)}</span>
-            </div>
-            <div class="zd-co-name" title="${esc(j.company)}">${esc(j.company)}</div>
-          </div>
+        <div class="zd-deck-kicker" title="${esc(kickerText)}">${esc(kickerText)}</div>
+        <a class="zd-name" href="${esc(jobUrlFn(j))}" target="_blank" rel="noopener" title="${esc(j.name)}">${esc(j.name)}</a>
+        <div class="zd-sal2">${esc(j.salary)}</div>
+
+        <div class="zd-deck-tags">
+          <div class="zd-hr-badges">${jobCardBadgesHtml(j)}</div>
+          ${chipTags}
         </div>
 
-        <div class="zd-meta-row">${tags}</div>
-
-        <div class="zd-hr-strip">
+        <div class="zd-deck-mid">
+          <div class="zd-deck-jd${j.jd ? '' : ' is-empty'}">${esc((j.jd || '').trim() || '暂无职位 JD 详情（点击「详情」查看完整描述）')}</div>
           <div class="zd-hr-left">
             ${hrAvatarHtml(j)}
             <span class="zd-hr-name" title="${esc(j.bossName || '招聘负责人')}${j.bossTitle ? ' · ' + esc(j.bossTitle) : ''}">${esc(j.bossName || '招聘负责人')}${j.bossTitle ? ' · ' + esc(j.bossTitle) : ''}</span>
           </div>
-          <div class="zd-hr-badges">${jobCardBadgesHtml(j)}</div>
+          <div class="zd-ai-reason" style="${j.aiReason ? '' : 'display:none'}">${icon('sparkles', 11)}<span class="zd-ai-reason-txt">${esc(j.aiReason || '')}</span></div>
         </div>
 
-        <div class="zd-ai-reason" style="${j.aiReason ? '' : 'display:none'}">${icon('sparkles', 12)}<span class="zd-ai-reason-txt">${esc(j.aiReason || '')}</span></div>
+        <div class="zd-deck-foot">
+          ${logoHtml(j)}
+          <div class="zd-deck-co">
+            <div class="zd-co-name" title="${esc(j.company)}">${esc(j.company)}</div>
+            <div class="zd-deck-city" title="${esc(j.city || '')}">${esc(j.city || '城市不限')}</div>
+          </div>
+        </div>
 
         <div class="zd-item-ops">
-          <a class="zd-mini-link" href="${esc(jobUrlFn(j))}" target="_blank" rel="noopener">${icon('external', 12)}<span>详情</span></a>
-          <button type="button" class="zd-mini-btn" data-act="greet" data-id="${esc(j.id)}">${icon('sparkles', 12)}<span>招呼语</span></button>
-          <button type="button" class="zd-mini-btn zd-mini-block" data-act="block" data-id="${esc(j.id)}" title="拉黑该公司（加入公司名黑名单，后续不再展示，可撤销）">${icon('ban', 12)}<span>拉黑</span></button>
-          <button type="button" class="zd-mini-btn zd-mini-apply" data-act="apply" data-id="${esc(j.id)}"${j.applied ? ' disabled' : ''}>${icon('send', 12)}<span class="zd-apply-lbl">${j.applied ? '已打招呼' : '打招呼'}</span></button>
+          <a class="zd-mini-link" href="${esc(jobUrlFn(j))}" target="_blank" rel="noopener" title="查看详情">${icon('external', 11)}<span>详情</span></a>
+          <button type="button" class="zd-mini-btn" data-act="greet" data-id="${esc(j.id)}" title="生成 AI 招呼语">${icon('sparkles', 11)}<span>招呼语</span></button>
+          <button type="button" class="zd-mini-btn zd-mini-block" data-act="block" data-id="${esc(j.id)}" title="拉黑该公司（加入公司名黑名单，后续不再展示，可撤销）">${icon('ban', 11)}<span>拉黑</span></button>
+          <button type="button" class="zd-mini-btn zd-mini-apply" data-act="apply" data-id="${esc(j.id)}"${j.applied ? ' disabled' : ''}>${icon('send', 11)}<span class="zd-apply-lbl">${j.applied ? '已聊' : '打招呼'}</span></button>
         </div>`;
       attachAvatarErrorHandlers(el);
       return el;
@@ -1771,6 +1834,12 @@
         reasonEl.style.display = j.aiReason ? '' : 'none';
         const rtxt = reasonEl.querySelector('.zd-ai-reason-txt');
         if (rtxt) rtxt.textContent = j.aiReason || '';
+      }
+      const jdEl = el.querySelector('.zd-deck-jd');
+      if (jdEl) {
+        const txt = (j.jd || '').trim();
+        jdEl.classList.toggle('is-empty', !txt);
+        jdEl.textContent = txt || '暂无职位 JD 详情（点击「详情」查看完整描述）';
       }
       const applyBtn = el.querySelector('.zd-mini-apply');
       if (applyBtn && !applyBtn.classList.contains('is-busy')) {
@@ -1842,7 +1911,7 @@
         box.appendChild(grid);
         renderedCards.clear();
       }
-
+      grid.classList.toggle('is-list', cardViewMode === 'list');
       const nextIds = new Set(passedList.map((j) => j.id));
       for (const [id, entry] of renderedCards.entries()) {
         if (!nextIds.has(id)) {
@@ -1858,6 +1927,7 @@
         let entry = renderedCards.get(j.id);
         if (!entry || entry.info !== info) {
           const el = buildJobCard(j, jobUrlFn);
+          el.style.setProperty('--zd-stagger', `${Math.min(i * 32, 224)}ms`);
           if (entry) entry.el.replaceWith(el);
           entry = { el, sig, info, applied: !!j.applied };
           renderedCards.set(j.id, entry);
@@ -1918,9 +1988,15 @@
           <span class="zd-log-tag">${esc(l.tag)}</span>
           <span class="zd-log-msg">${esc(l.msg)}</span>
         </div>`;
-      // 日志从头部追加。保留已有行，让浏览器的滚动锚定和文字选区继续生效。
+      // 日志从头部追加。保留已有行并稳定锚定阅读位置，避免历史日志跳动。
       if (list.length && previousLogs.length && list[1] === previousLogs[0]) {
+        const prevTop = box.scrollTop;
+        const prevHeight = box.scrollHeight;
         box.insertAdjacentHTML('afterbegin', row(list[0]));
+        const addedHeight = box.scrollHeight - prevHeight;
+        if (prevTop > 0 && addedHeight > 0 && box.scrollTop === prevTop) {
+          box.scrollTop = prevTop + addedHeight;
+        }
         if (box.childElementCount > list.length) box.lastElementChild.remove();
       } else if (!list.length || list[0] !== previousLogs[0] || list.length !== previousLogs.length) {
         box.innerHTML = list.length ? list.map(row).join('') : '<div class="zd-empty-txt">暂无相关日志</div>';

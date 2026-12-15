@@ -1,5 +1,5 @@
 const {
-  DEFAULT_PROFILE_SETTINGS, ACTIVE_LEVELS, CITIES,
+  DEFAULT_PROFILE_SETTINGS, ACTIVE_LEVELS, CITIES, getCityName, buildCityOptionsHtml, mountCityDialog,
   normalizeStore, sanitizeSettings, splitWords, todayKey, escapeHtml, getExtVersion, icon
 } = window.ZD;
 const { validatePatterns } = window.ZDFilters || { validatePatterns: () => [] };
@@ -22,6 +22,31 @@ let activeProfileId = '';
 let activeAccountKey = 'default';
 let activeAccountName = '';
 let todayApplyCount = 0;
+let extraCitiesCache = [];
+
+function syncCityLabel(code) {
+  const lbl = $('cityLabel');
+  const btn = $('cityBtn');
+  if (!lbl || !btn) return;
+  const name = getCityName(code, extraCitiesCache);
+  lbl.textContent = name;
+  btn.title = `工作城市：${name}（点击切换）`;
+}
+
+const cityPicker = mountCityDialog($('cityDialog'), {
+  getSelectedCode: () => $('city').value,
+  getTrigger: () => $('cityBtn'),
+  onSelect: (code) => {
+    if (![...$('city').options].some((o) => o.value === code)) {
+      $('city').add(new Option(getCityName(code, extraCitiesCache), code));
+    }
+    $('city').value = code;
+    syncCityLabel(code);
+    $('city').dispatchEvent(new Event('change', { bubbles: true }));
+  }
+});
+if ($('cityBtn')) $('cityBtn').onclick = () => cityPicker && cityPicker.open();
+$('city').addEventListener('change', () => syncCityLabel($('city').value));
 
 function setMsg(text, ok) {
   const el = $('msg');
@@ -31,8 +56,10 @@ function setMsg(text, ok) {
   el.className = ok ? 'ok' : '';
 }
 
-function fillOptions() {
-  $('city').innerHTML = CITIES.map(([n, c]) => `<option value="${c}">${n}</option>`).join('');
+function fillOptions(extraCities) {
+  const cur = $('city').value;
+  $('city').innerHTML = buildCityOptionsHtml(extraCities);
+  if (cur && [...$('city').options].some((o) => o.value === cur)) $('city').value = cur;
   $('maxActiveRank').innerHTML = ACTIVE_LEVELS
     .map((l) => `<option value="${l.rank}">${l.rank === 0 ? '仅在线' : l.rank === 10 ? '含半年前活跃' : l.label + '及以上'}</option>`).join('');
 }
@@ -105,9 +132,10 @@ function applyForm(s) {
   $('profileSel').title = activeProfile().name;
   $('keyword').value = s.keyword || '';
   if (![...$('city').options].some((o) => o.value === s.city)) {
-    $('city').add(new Option(`当前城市 (${s.city})`, s.city));
+    $('city').add(new Option(getCityName(s.city, extraCitiesCache), s.city));
   }
   $('city').value = s.city;
+  syncCityLabel(s.city);
   $('maxActiveRank').value = String(s.maxActiveRank);
   $('workMode').value = s.workMode === 'apply' ? 'apply' : 'filter';
   $('matchMode').value = ['fuzzy', 'exact', 'regex'].includes(s.matchMode) ? s.matchMode : 'fuzzy';
@@ -187,8 +215,17 @@ function saveDebounced() {
 async function load() {
   const r = await chrome.storage.local.get([
     'zdtd_profiles', 'zdtd_active_profile', 'zdtd_settings',
-    'zdtd_daily_apply', 'zdtd_accounts_state', 'zdtd_last_account'
+    'zdtd_daily_apply', 'zdtd_accounts_state', 'zdtd_last_account', 'zdtd_cities_cache'
   ]);
+  if (r.zdtd_cities_cache) {
+    if (Array.isArray(r.zdtd_cities_cache.extra) && r.zdtd_cities_cache.extra.length) {
+      extraCitiesCache = r.zdtd_cities_cache.extra;
+      fillOptions(extraCitiesCache);
+    }
+    if (r.zdtd_cities_cache.byLetter && cityPicker) {
+      cityPicker.setExtraByLetter(r.zdtd_cities_cache.byLetter);
+    }
+  }
   const norm = normalizeStore(r);
   profiles = norm.profiles;
   activeProfileId = norm.activeProfileId;

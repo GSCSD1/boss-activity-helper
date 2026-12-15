@@ -7,6 +7,13 @@
 
   const ZD = (typeof window !== 'undefined' && window.ZD) || null;
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  function isChatRoute() {
+    const host = String(location.hostname || '').toLowerCase();
+    if (!host || !/(?:^|\.)zhipin\.com$/.test(host)) return true; // 测试/离线页放行
+    const pathAndHash = `${location.pathname || ''}${location.hash || ''}`;
+    if (/(?:chat|message|\/im\b)/i.test(pathAndHash)) return true;
+    return !!document.querySelector('#chat-input, .chat-conversation, .chat-message-list, .message-controls, .chat-op');
+  }
   const esc = (value) => {
     if (ZD && typeof ZD.escapeHtml === 'function') return ZD.escapeHtml(value);
     return String(value == null ? '' : value)
@@ -140,7 +147,13 @@
     busy: false,
     messages: [],
     last: null,
-    context: { bossName: '', jobName: '', company: '' },
+    context: { bossName: '', bossTitle: '', bossStatus: '', jobName: '', salary: '', city: '', company: '', jobHref: '', jobId: '', securityId: '', lid: '' },
+    onlineResume: '',
+    onlineResumeSource: '',
+    onlineResumePromise: null,
+    jdCache: new Map(),
+    currentJd: '',
+    currentJdKey: '',
     signature: '',
     latency: 0,
     generated: new Map(),
@@ -212,7 +225,9 @@
     const fingerprint = [
       String(s.aiReplyExtraPrompt || ''),
       String(s.aiReplyPrompt || '').length,
-      String(s.aiReplyPrompt || '').slice(-48)
+      String(s.aiReplyPrompt || '').slice(-48),
+      String(state.onlineResume || '').length,
+      String(state.currentJd || '').length
     ].join('\u0001');
     return `${state.signature}::${state.style}::${hashText(fingerprint)}`;
   }
@@ -275,21 +290,221 @@
 
   function readContext() {
     const scope = document.querySelector('.chat-panel, .chat-container, .chat-main, .chat-content, .main-wrap') || document;
-    const pick = (selectors) => {
+    const pick = (selectors, maxLen = 48) => {
       for (const sel of selectors) {
         let el = null;
         try { el = scope.querySelector(sel); } catch (e) { el = null; }
         if (!el) continue;
         const text = String(el.textContent || '').replace(/\s+/g, ' ').trim();
-        if (text && text.length <= 48) return text;
+        if (text && text.length <= maxLen) return text;
       }
       return '';
     };
+    const jobLink = scope.querySelector('a[href*="/job_detail/"], a[href*="job_detail"]');
+    const jobHref = jobLink ? (jobLink.getAttribute('href') || '') : '';
+    let jobId = '';
+    let securityId = '';
+    let lid = '';
+    if (jobHref) {
+      const m = jobHref.match(/job_detail\/([^/?#.]+)\.html/i);
+      if (m) jobId = m[1];
+      try {
+        const u = new URL(jobHref, location.origin);
+        securityId = u.searchParams.get('securityId') || '';
+        lid = u.searchParams.get('lid') || '';
+      } catch (e) { /* ignore */ }
+    }
     return {
-      bossName: pick(['.chat-title .name', '.chat-top .name', '.chat-header .name', '.boss-info .name', '.geek-name']),
-      jobName: pick(['.chat-title .job-name', '.chat-top .job-name', '.chat-header .job-name', '.boss-info .job-name', '.position-name', '.job-name']),
-      company: pick(['.chat-title .company-name', '.chat-top .company-name', '.chat-header .company-name', '.boss-info .company', '.company-name'])
+      bossName: pick(['.chat-title .name', '.base-info .name', '.chat-top .name', '.chat-header .name', '.boss-info .name', '.geek-name']),
+      bossTitle: pick(['.chat-title .title', '.base-info .title', '.chat-top .title', '.boss-info .title', '.boss-title', '.position-title']),
+      bossStatus: pick(['.chat-title .active-time', '.base-info .active-time', '.boss-active-time', '.online-tag', '.chat-header .status']),
+      jobName: pick(['.position-content .position-name', '.chat-position .position-name', '.chat-title .job-name', '.chat-top .job-name', '.chat-header .job-name', '.boss-info .job-name', '.position-name', '.job-name']),
+      salary: pick(['.position-content .salary', '.chat-position .salary', '.chat-title .salary', '.salary']),
+      city: pick(['.position-content .city', '.chat-position .city', '.chat-title .city']),
+      company: pick(['.chat-title .company-name', '.base-info .company', '.chat-top .company-name', '.chat-header .company-name', '.boss-info .company', '.company-name']),
+      jobHref,
+      jobId,
+      securityId,
+      lid
     };
+  }
+
+  // --------------------------------------------------- 自动拉取 BOSS 在线简历 & 当前岗位 JD
+
+  const ONLINE_RESUME_CACHE_KEY = 'zdtd_online_resume_cache';
+  const ONLINE_RESUME_TTL = 30 * 60 * 1000;
+
+  function summarizeOnlineResume(raw) {
+    const d = (raw && raw.zpData) || raw || {};
+    const parts = [];
+    const base = d.geekBaseInfo || d.baseInfo || d.userInfo || d;
+    const head = [
+      base.name || base.geekName || '',
+      base.workYearsDesc || base.workYearDesc || base.workExpDesc || '',
+      base.degreeDesc || base.degree || '',
+      base.applyStatusDesc || base.statusDesc || ''
+    ].filter(Boolean);
+    if (head.length) parts.push('基本信息：' + head.join(' · '));
+
+    const expects = d.expectPositionList || d.expectList || (d.expectInfo ? [d.expectInfo] : []);
+    if (Array.isArray(expects) && expects.length) {
+      const ex = expects.slice(0, 2).map((e) =>
+        [e.positionName || e.jobName, e.cityName || e.locationName, e.salaryDesc || (e.lowSalary && e.highSalary ? `${e.lowSalary}-${e.highSalary}K` : '')].filter(Boolean).join(' ')
+      ).filter(Boolean);
+      if (ex.length) parts.push('求职意向：' + ex.join('；'));
+    }
+
+    const adv = d.userDescription || d.advantage || d.selfEval || base.userDescription || base.advantage || '';
+    if (String(adv).trim()) parts.push('个人优势：' + String(adv).replace(/\s+/g, ' ').trim().slice(0, 420));
+
+    const works = d.workExpList || d.workExperiences || [];
+    if (Array.isArray(works) && works.length) {
+      const wLines = works.slice(0, 4).map((w) => {
+        const title = [w.company || w.companyName, w.positionName || w.title, [w.startDate, w.endDate].filter(Boolean).join('-')].filter(Boolean).join(' | ');
+        const desc = String(w.workDescription || w.responsibility || w.performance || '').replace(/\s+/g, ' ').trim().slice(0, 240);
+        return desc ? `- ${title}：${desc}` : `- ${title}`;
+      }).filter(Boolean);
+      if (wLines.length) parts.push('工作经历：\n' + wLines.join('\n'));
+    }
+
+    const projs = d.projectExpList || d.projectExperiences || [];
+    if (Array.isArray(projs) && projs.length) {
+      const pLines = projs.slice(0, 4).map((p) => {
+        const title = [p.name || p.projectName, p.roleName || p.role].filter(Boolean).join(' | ');
+        const desc = String(p.projectDescription || p.description || p.performance || '').replace(/\s+/g, ' ').trim().slice(0, 240);
+        return desc ? `- ${title}：${desc}` : `- ${title}`;
+      }).filter(Boolean);
+      if (pLines.length) parts.push('项目经历：\n' + pLines.join('\n'));
+    }
+
+    const edus = d.eduExpList || d.educationList || [];
+    if (Array.isArray(edus) && edus.length) {
+      const eLines = edus.slice(0, 2).map((e) =>
+        [e.school || e.schoolName, e.major, e.degreeDesc || e.degree].filter(Boolean).join(' · ')
+      ).filter(Boolean);
+      if (eLines.length) parts.push('教育背景：' + eLines.join('；'));
+    }
+    return parts.join('\n').trim().slice(0, 2400);
+  }
+
+  async function fetchOnlineResume(force) {
+    if (!force && state.onlineResume) return state.onlineResume;
+    if (!force && state.onlineResumePromise) return state.onlineResumePromise;
+    const isBossOrigin = /(?:^|\.)zhipin\.com$/i.test(location.hostname || '');
+
+    const task = (async () => {
+      if (!force && ZD && typeof ZD.storageGet === 'function') {
+        try {
+          const cached = await ZD.storageGet([ONLINE_RESUME_CACHE_KEY]);
+          const entry = cached && cached[ONLINE_RESUME_CACHE_KEY];
+          if (entry && entry.text && Date.now() - Number(entry.ts || 0) < ONLINE_RESUME_TTL) {
+            state.onlineResume = entry.text;
+            state.onlineResumeSource = 'online';
+            return state.onlineResume;
+          }
+        } catch (e) { /* ignore */ }
+      }
+      if (!isBossOrigin) return '';
+      const endpoints = [
+        '/wapi/zpgeek/resume/detail.json',
+        '/wapi/zpgeek/miniapp/resume/detail.json',
+        '/wapi/zpgeek/resume/geek/baseinfo.json'
+      ];
+      for (const ep of endpoints) {
+        try {
+          const resp = await fetch(ep, { credentials: 'include', headers: { 'X-Requested-With': 'XMLHttpRequest' } });
+          if (!resp || !resp.ok) continue;
+          const data = await resp.json();
+          if (!data || Number(data.code) !== 0) continue;
+          const summary = summarizeOnlineResume(data);
+          if (summary && summary.length >= 20) {
+            state.onlineResume = summary;
+            state.onlineResumeSource = 'online';
+            if (ZD && typeof ZD.storageSet === 'function') {
+              ZD.storageSet({ [ONLINE_RESUME_CACHE_KEY]: { text: summary, ts: Date.now() } }).catch(() => {});
+            }
+            return summary;
+          }
+        } catch (e) { /* try next endpoint */ }
+      }
+      return '';
+    })();
+
+    state.onlineResumePromise = task;
+    try {
+      return await task;
+    } finally {
+      if (state.onlineResumePromise === task) state.onlineResumePromise = null;
+    }
+  }
+
+  async function fetchCurrentJobJd(ctx) {
+    const key = (ctx && (ctx.jobId || ctx.securityId || ctx.jobHref)) || '';
+    if (!key) {
+      state.currentJd = '';
+      state.currentJdKey = '';
+      return '';
+    }
+    if (state.currentJdKey === key && state.currentJd) return state.currentJd;
+    if (state.jdCache.has(key)) {
+      state.currentJd = state.jdCache.get(key) || '';
+      state.currentJdKey = key;
+      return state.currentJd;
+    }
+
+    // 1. 优先查本地筛选缓存（零网络请求）
+    if (ctx.jobId && ZD && typeof ZD.storageGet === 'function') {
+      try {
+        const raw = await ZD.storageGet(['zdtd_cache_v1']);
+        const cache = raw && raw.zdtd_cache_v1;
+        const hit = cache && cache[ctx.jobId];
+        if (hit && hit.jd) {
+          const jd = String(hit.jd).trim().slice(0, 1800);
+          state.jdCache.set(key, jd);
+          trimMap(state.jdCache, CACHE_LIMIT);
+          state.currentJd = jd;
+          state.currentJdKey = key;
+          return jd;
+        }
+      } catch (e) { /* ignore */ }
+    }
+
+    // 2. 在 BOSS 域名下按需拉取当前聊天岗位 JD
+    const isBossOrigin = /(?:^|\.)zhipin\.com$/i.test(location.hostname || '');
+    if (isBossOrigin && ctx.securityId) {
+      const qs = `securityId=${encodeURIComponent(ctx.securityId)}${ctx.lid ? `&lid=${encodeURIComponent(ctx.lid)}` : ''}`;
+      const urls = [`/wapi/zpgeek/job/card.json?${qs}`, `/wapi/zpgeek/job/detail.json?${qs}`];
+      for (const u of urls) {
+        try {
+          const resp = await fetch(u, { credentials: 'include', headers: { 'X-Requested-With': 'XMLHttpRequest' } });
+          if (!resp || !resp.ok) continue;
+          const data = await resp.json();
+          if (!data || Number(data.code) !== 0) continue;
+          const zd = data.zpData || {};
+          const desc = (zd.jobCard && zd.jobCard.postDescription) || (zd.jobInfo && zd.jobInfo.postDescription) || '';
+          if (String(desc).trim()) {
+            const jd = String(desc).trim().slice(0, 1800);
+            state.jdCache.set(key, jd);
+            trimMap(state.jdCache, CACHE_LIMIT);
+            state.currentJd = jd;
+            state.currentJdKey = key;
+            return jd;
+          }
+        } catch (e) { /* try next */ }
+      }
+    }
+    state.jdCache.set(key, '');
+    state.currentJd = '';
+    state.currentJdKey = key;
+    return '';
+  }
+
+  async function ensureContextEnriched(ctx) {
+    const tasks = [
+      fetchOnlineResume(false).catch(() => ''),
+      fetchCurrentJobJd(ctx).catch(() => '')
+    ];
+    await Promise.race([Promise.all(tasks), sleep(2600)]);
   }
 
   function signatureOf(messages) {
@@ -342,12 +557,24 @@
   function buildReplyPrompt(s, conv) {
     const template = String((s && s.aiReplyPrompt) || (ZD && ZD.DEFAULT_REPLY_PROMPT) || '');
     const meta = styleMeta(state.style);
-    const resume = String((s && s.resumeText) || '').trim();
+    const manualResume = String((s && s.resumeText) || '').trim();
+    const onlineResume = String(state.onlineResume || '').trim();
+    let resume = '';
+    if (onlineResume && manualResume) {
+      resume = `${onlineResume.slice(0, 1800)}\n\n【补充个人亮点】\n${manualResume.slice(0, 600)}`;
+    } else {
+      resume = (onlineResume || manualResume).slice(0, 2400);
+    }
+    const ctx = conv.context || {};
+    const bossInfo = [ctx.bossName, ctx.bossTitle, ctx.company, ctx.bossStatus].filter(Boolean).join(' · ') || '招聘方';
     const vars = {
-      resume: resume ? resume.slice(0, 2400) : '（未填写简历，请写得具体但不虚构经历）',
-      jobName: conv.context.jobName || '未知岗位',
-      company: conv.context.company || '未知公司',
-      bossName: conv.context.bossName || '',
+      resume: resume || '（未读取到在线简历或本地简历，请结合对话写得具体但不虚构经历）',
+      jobName: ctx.jobName || '未知岗位',
+      company: ctx.company || '未知公司',
+      salary: ctx.salary || '薪资面议',
+      jd: state.currentJd ? state.currentJd.slice(0, 1500) : '（暂未获取到完整 JD，请结合岗位名称与聊天记录回应）',
+      bossName: ctx.bossName || '',
+      bossInfo,
       chat: formatTranscript(conv.messages),
       style: `${meta.label}：${meta.hint}`,
       extra: String((s && s.aiReplyExtraPrompt) || '').trim() || '无'
@@ -458,6 +685,9 @@
     trimSet(state.attempted, CACHE_LIMIT);
     renderAssistant();
 
+    await ensureContextEnriched(conv.context);
+    if (state.inflight !== key) return;
+    renderAssistant();
     const prompt = buildReplyPrompt(s, conv);
     const started = Date.now();
     try {
@@ -506,6 +736,7 @@
     if (!state.enabled) return;
     const conv = readConversation();
     adoptConversation(conv);
+    ensureContextEnriched(conv.context).then(() => renderAssistant()).catch(() => {});
     renderAssistant();
     if (!auto || state.busy) return;
     if (!conv.messages.length || !conv.last || conv.last.role !== 'them') return;
@@ -539,8 +770,9 @@
       </label>`).join('');
 
     return `
-      <button type="button" class="zdq-fab" aria-label="打开 AI 回复助手" aria-expanded="false" title="AI 回复助手">
-        ${ico('sparkles', 22)}
+      <button type="button" class="zdq-fab" aria-label="打开 AI 回复助手" aria-expanded="false" title="AI 约面回复助手">
+        ${ico('sparkles', 17)}
+        <span class="zdq-fab-txt">AI 约面助手</span>
         <span class="zdq-fab-badge" hidden></span>
       </button>
       <section class="zdq-panel" role="dialog" aria-label="AI 回复助手" hidden>
@@ -556,11 +788,18 @@
         </header>
         <div class="zdq-body">
           <div class="zdq-ctx">
-            <div class="zdq-ctx-main">
-              <span class="zdq-ctx-job">当前会话</span>
-              <span class="zdq-ctx-sub"></span>
+            <div class="zdq-ctx-row">
+              <div class="zdq-ctx-main">
+                <span class="zdq-ctx-job">当前会话</span>
+                <span class="zdq-ctx-sub"></span>
+              </div>
+              <span class="zdq-ctx-count">读取 0 条</span>
             </div>
-            <span class="zdq-ctx-count">读取 0 条</span>
+            <div class="zdq-ctx-pills">
+              <button type="button" class="zdq-pill zdq-pill-resume" title="点击重新同步 BOSS 在线简历">在线简历</button>
+              <span class="zdq-pill zdq-pill-jd">职位 JD</span>
+              <span class="zdq-pill zdq-pill-hr">HR 信息</span>
+            </div>
           </div>
           <div class="zdq-quote" hidden>
             <div class="zdq-quote-tag">${ico('message', 10)}<span class="zdq-quote-role">招聘方最后一条</span></div>
@@ -683,10 +922,29 @@
     else status.textContent = '正在读取当前会话…';
 
     const ctx = state.context || {};
-    q('.zdq-ctx-job').textContent = ctx.jobName || '当前会话';
-    const subParts = [ctx.company, ctx.bossName].filter(Boolean);
+    q('.zdq-ctx-job').textContent = ctx.jobName ? (ctx.salary ? `${ctx.jobName} · ${ctx.salary}` : ctx.jobName) : '当前会话';
+    const subParts = [ctx.company, ctx.bossName, ctx.bossTitle, ctx.bossStatus].filter(Boolean);
     q('.zdq-ctx-sub').textContent = subParts.join(' · ');
     q('.zdq-ctx-count').textContent = state.messages.length ? `读取 ${state.messages.length} 条` : '暂无消息';
+
+    const pResume = q('.zdq-pill-resume');
+    if (pResume) {
+      const hasOnline = !!state.onlineResume;
+      const hasLocal = !!(state.settings && String(state.settings.resumeText || '').trim());
+      pResume.classList.toggle('is-ok', hasOnline || hasLocal);
+      pResume.textContent = hasOnline ? '在线简历 ✓' : (hasLocal ? '本地简历 ✓' : '同步在线简历');
+    }
+    const pJd = q('.zdq-pill-jd');
+    if (pJd) {
+      pJd.classList.toggle('is-ok', !!state.currentJd);
+      pJd.textContent = state.currentJd ? '职位 JD ✓' : '职位 JD 待读取';
+    }
+    const pHr = q('.zdq-pill-hr');
+    if (pHr) {
+      const hasHr = !!(ctx.bossName || ctx.company);
+      pHr.classList.toggle('is-ok', hasHr);
+      pHr.textContent = hasHr ? `HR ${ctx.bossTitle || ctx.bossName || '已识别'} ✓` : 'HR 信息';
+    }
 
     const quote = q('.zdq-quote');
     if (state.last) {
@@ -734,11 +992,12 @@
       const stamp = state.replies.join('\u0001');
       if (list.dataset.stamp !== stamp) {
         const hint = styleMeta(state.style).label;
+        const angles = ['亮点推进', '直接约面', '业务破冰'];
         list.innerHTML = state.replies.map((text, i) => `
           <li class="zdq-card" data-idx="${i}" style="--i:${i}">
             <div class="zdq-card-top">
               <span class="zdq-card-no">${i + 1}</span>
-              <span class="zdq-card-hint">${esc(hint)}</span>
+              <span class="zdq-card-hint">${esc(angles[i] || hint)} · ${esc(hint)}</span>
             </div>
             <p class="zdq-card-text">${esc(text)}</p>
             <div class="zdq-card-acts">
@@ -881,6 +1140,15 @@
       state.attempted.delete(currentKey());
       generate({ manual: true });
     });
+    const resumePill = root.querySelector('.zdq-pill-resume');
+    if (resumePill) {
+      resumePill.addEventListener('click', async () => {
+        resumePill.textContent = '同步中…';
+        const got = await fetchOnlineResume(true);
+        renderAssistant();
+        showToast(got ? '已同步 BOSS 在线简历' : '未读取到在线简历，将使用设置中的个人简历', got ? 'ok' : 'warn');
+      });
+    }
     root.querySelectorAll('.zdq-style input').forEach((input) => {
       input.addEventListener('change', () => {
         if (input.checked) setStyle(input.value);
@@ -908,7 +1176,7 @@
 
   async function mountAssistant() {
     if (state.host && state.host.isConnected) return;
-    const parent = document.body || document.documentElement;
+    const parent = document.documentElement || document.body;
     if (!parent) return;
     const host = document.createElement('div');
     host.id = ASSISTANT_HOST_ID;
@@ -995,7 +1263,7 @@
         const wasReady = aiReady(state.settings);
         const beforeKey = currentKey();
         refreshSettings().then(() => {
-          const nextEnabled = !!(state.settings && state.settings.aiReplyEnabled);
+          const nextEnabled = isChatRoute() && !!(state.settings && state.settings.aiReplyEnabled);
           if (nextEnabled && !wasEnabled) {
             enableAssistant();
           } else if (!nextEnabled && wasEnabled) {
@@ -1019,17 +1287,55 @@
     } catch (e) { /* ignore */ }
   }
 
-  async function initAssistant() {
-    if (!ZD || typeof ZD.normalizeStore !== 'function') return;
-    bindStoreWatcher();
+  let routeWatchBound = false;
+  let lastRouteChat = false;
+  async function syncRouteState() {
+    const onChat = isChatRoute();
+    const enteredChat = onChat && !lastRouteChat;
+    lastRouteChat = onChat;
+    if (!onChat) {
+      if (state.enabled) disableAssistant();
+      return;
+    }
     try {
       await refreshSettings();
     } catch (e) {
       return;
     }
     if (state.settings && state.settings.aiReplyEnabled) {
-      enableAssistant();
+      if (!state.enabled) enableAssistant();
+      else if (enteredChat) scheduleSync(320, true);
+    } else if (state.enabled) {
+      disableAssistant();
     }
+    if (enteredChat) run().catch(() => {});
+  }
+
+  function bindRouteWatcher() {
+    if (routeWatchBound) return;
+    routeWatchBound = true;
+    const onRoute = () => {
+      const nowChat = isChatRoute();
+      if (state.enabled && nowChat && (!state.host || !state.host.isConnected)) {
+        enableAssistant();
+        return;
+      }
+      if (location.href === state.lastHref && nowChat === lastRouteChat) return;
+      state.lastHref = location.href;
+      syncRouteState().catch(() => {});
+    };
+    window.addEventListener('popstate', onRoute);
+    window.addEventListener('hashchange', onRoute);
+    if (/(?:^|\.)zhipin\.com$/i.test(location.hostname || '')) {
+      setInterval(onRoute, 700);
+    }
+  }
+
+  async function initAssistant() {
+    if (!ZD || typeof ZD.normalizeStore !== 'function') return;
+    bindStoreWatcher();
+    bindRouteWatcher();
+    await syncRouteState();
   }
 
   // 便于调试与回归测试
@@ -1059,6 +1365,7 @@
   };
 
   async function run() {
+    if (!isChatRoute()) return;
     try {
       if (!chrome.runtime || !chrome.runtime.id) return;
       const bossId = new URLSearchParams(location.search).get('id') || '';

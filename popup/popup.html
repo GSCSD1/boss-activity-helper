@@ -41,8 +41,9 @@
       </div>
       <div class="row">
         <div class="field">
-          <label for="city">工作城市</label>
-          <select id="city"></select>
+          <label for="cityBtn">工作城市</label>
+          <button type="button" id="cityBtn" class="city-trigger" aria-haspopup="dialog" aria-label="选择工作城市"><span id="cityLabel">北京</span></button>
+          <select id="city" hidden></select>
         </div>
         <div class="field">
           <label for="maxActiveRank">HR 活跃度</label>
@@ -132,6 +133,8 @@
     <button id="current" type="button" class="btn" title="使用已打开的 BOSS 职位列表">在当前页筛选</button>
     <button id="go" type="button" class="btn primary" title="按目标职位和城市搜索，在职位框中可按 Enter 启动"><span id="goLabel">搜索并筛选</span><span id="goIcon"></span></button>
   </footer>
+
+  <dialog id="cityDialog" class="zd-city-dialog" aria-label="请选择城市"></dialog>
 
   <script src="../src/common.js"></script>
   <script src="../src/filters.js"></script>

@@ -434,8 +434,8 @@ try {
   }, null, { timeout: 5000 });
   const stuckBox = await page.locator('#zdtd-panel').boundingBox();
   const stuckPos = await page.locator('#zdtd-panel').evaluate((el) => getComputedStyle(el).position);
-  check(stuckPos === 'fixed' && !!stuckBox && stuckBox.y >= 96 && stuckBox.y <= 116 && stuckBox.height < 240,
-    `向下滚动时工作台自动避让 BOSS 固定顶栏吸顶可见 (pos=${stuckPos}, y=${stuckBox && Math.round(stuckBox.y)}, h=${stuckBox && Math.round(stuckBox.height)})`);
+  check(stuckPos === 'fixed' && !!stuckBox && stuckBox.y >= 0 && stuckBox.y <= 12 && stuckBox.height < 240,
+    `向下滚动时工作台直接贴齐页面最顶部吸顶可见 (pos=${stuckPos}, y=${stuckBox && Math.round(stuckBox.y)}, h=${stuckBox && Math.round(stuckBox.height)})`);
   await page.screenshot({ path: `${SCRATCH}/v3-stuck.png` });
   await page.evaluate(() => {
     document.getElementById('mock-boss-fixed-hdr')?.remove();

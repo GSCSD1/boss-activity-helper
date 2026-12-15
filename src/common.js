@@ -37,17 +37,299 @@
     return l ? l.label : '未知';
   }
 
-  const CITIES = [
-    ['全国', '100010000'], ['北京', '101010100'], ['上海', '101020100'],
-    ['广州', '101280100'], ['深圳', '101280600'], ['杭州', '101210100'],
-    ['成都', '101270100'], ['武汉', '101200100'], ['南京', '101190100'],
-    ['西安', '101110100'], ['苏州', '101190400'], ['天津', '101030100'],
-    ['重庆', '101040100'], ['长沙', '101250100'], ['郑州', '101180100'],
-    ['厦门', '101230200'], ['合肥', '101220100'], ['青岛', '101120200'],
-    ['济南', '101120100'], ['东莞', '101281600'], ['佛山', '101280800'],
-    ['宁波', '101210400'], ['无锡', '101190200'], ['福州', '101230100'],
-    ['大连', '101070200'], ['沈阳', '101070100'], ['昆明', '101290100']
+  // 热门城市（与 BOSS 直聘「请选择城市」弹窗 3×5 顺序完全一致）
+  const HOT_CITIES = [
+    ['全国', '100010000'], ['北京', '101010100'], ['上海', '101020100'], ['广州', '101280100'], ['深圳', '101280600'],
+    ['杭州', '101210100'], ['天津', '101030100'], ['西安', '101110100'], ['苏州', '101190400'], ['武汉', '101200100'],
+    ['厦门', '101230200'], ['长沙', '101250100'], ['成都', '101270100'], ['郑州', '101180100'], ['重庆', '101040100']
   ];
+
+  const CITY_TABS = [
+    { key: 'hot', label: '热门城市', letters: [] },
+    { key: 'ABCDE', label: 'ABCDE', letters: ['A', 'B', 'C', 'D', 'E'] },
+    { key: 'FGHJ', label: 'FGHJ', letters: ['F', 'G', 'H', 'J'] },
+    { key: 'KLMN', label: 'KLMN', letters: ['K', 'L', 'M', 'N'] },
+    { key: 'PQRST', label: 'PQRST', letters: ['P', 'Q', 'R', 'S', 'T'] },
+    { key: 'WXYZ', label: 'WXYZ', letters: ['W', 'X', 'Y', 'Z'] }
+  ];
+
+  const RAW_CITY_GROUPS = {
+    A: '澳门:101330100,鞍山:101070300,安阳:101180200,安庆:101220600,安康:101110700,安顺:101260300,阿克苏地区:101131000,阿勒泰地区:101131500,阿拉善盟:101081200,阿拉尔:101131700,阿里地区:101140700,阿坝藏族羌族自治州:101271900',
+    B: '北京:101010100,保定:101090200,包头:101080200,蚌埠:101220200,滨州:101121100,宝鸡:101110900,北海:101301300,本溪:101070500,亳州:101220900,毕节:101260500,白城:101060500,白山:101060800,巴彦淖尔:101080800,白银:101161000,巴中:101270900,保山:101290300,百色:101301000,巴音郭楞蒙古自治州:101130400,博尔塔拉蒙古自治州:101130500,北屯市:101132100,白杨市:101132700,白沙黎族自治县:101311400,保亭黎族苗族自治县:101311800',
+    C: '成都:101270100,重庆:101040100,长沙:101250100,长春:101060100,常州:101191100,沧州:101090700,潮州:101281500,郴州:101250500,常德:101250600,赤峰:101080500,承德:101090400,长治:101100500,朝阳:101071200,滁州:101221000,池州:101221500,昌都:101140300,崇左:101300200,澄迈:101311200,昌吉回族自治州:101130300,楚雄彝族自治州:101291700,昌江黎族自治县:101311500',
+    D: '东莞:101281600,大连:101070200,大庆:101050800,大同:101100200,丹东:101070600,德州:101120400,东营:101121200,德阳:101271700,达州:101270600,定西:101160200,儋州:101310400,东方:101310900,定安:101311000,大理白族自治州:101291600,大兴安岭地区:101051300,德宏傣族景颇族自治州:101291300,迪庆藏族自治州:101291500,东沙群岛:101282200',
+    E: '鄂尔多斯:101080600,鄂州:101200300,恩施土家族苗族自治州:101201300',
+    F: '佛山:101280800,福州:101230100,阜阳:101220800,抚顺:101070400,抚州:101240400,防城港:101301400,阜新:101070900',
+    G: '广州:101280100,贵阳:101260100,桂林:101300500,赣州:101240700,广安:101270800,广元:101271800,贵港:101300800,固原:101170400,果洛藏族自治州:101150600,甘南藏族自治州:101161400,甘孜藏族自治州:101272100',
+    H: '杭州:101210100,合肥:101220100,哈尔滨:101050100,呼和浩特:101080100,海口:101310100,惠州:101280300,湖州:101210200,邯郸:101091000,衡阳:101250400,淮安:101190900,菏泽:101121000,黄冈:101200500,黄石:101200600,衡水:101090800,汉中:101110800,淮南:101220400,淮北:101221100,黄山:101221600,怀化:101251200,河源:101281200,呼伦贝尔:101080700,葫芦岛:101071400,鹤壁:101181200,黑河:101050600,鹤岗:101051100,哈密:101130900,贺州:101300700,河池:101301200,海东:101150200,和田地区:101131300,胡杨河市:101132600,红河哈尼族彝族自治州:101291200,海北藏族自治州:101150300,黄南藏族自治州:101150400,海南藏族自治州:101150500,海西蒙古族藏族自治州:101150800',
+    J: '济南:101120100,金华:101210900,嘉兴:101210300,江门:101281100,济宁:101120700,吉林:101060200,荆州:101200800,九江:101240200,揭阳:101281900,焦作:101181100,锦州:101070700,吉安:101240600,景德镇:101240800,荆门:101201200,晋中:101100400,晋城:101100600,佳木斯:101050400,鸡西:101051000,酒泉:101160800,嘉峪关:101161200,金昌:101160600,济源:101181800',
+    K: '昆明:101290100,开封:101180800,克拉玛依:101130200,喀什地区:101131200,可克达拉市:101132200,昆玉市:101132300,克孜勒苏柯尔克孜自治州:101131100',
+    L: '兰州:101160100,洛阳:101180900,临沂:101120900,廊坊:101090600,拉萨:101140100,连云港:101191000,柳州:101300300,聊城:101121700,丽水:101210800,龙岩:101230700,乐山:101271400,泸州:101271000,六安:101221400,临汾:101100700,吕梁:101101100,漯河:101181500,娄底:101250800,辽阳:101071000,辽源:101060600,六盘水:101260600,丽江:101290900,临沧:101290800,来宾:101300400,陇南:101161100,林芝:101140400,临高:101311300,凉山彝族自治州:101272000,临夏回族自治州:101161300,乐东黎族自治县:101311600,陵水黎族自治县:101311700',
+    M: '绵阳:101270400,茂名:101282000,马鞍山:101220500,梅州:101280400,眉山:101271500,牡丹江:101050300',
+    N: '南京:101190100,宁波:101210400,南昌:101240100,南宁:101300100,南通:101190500,南阳:101180700,南充:101270500,宁德:101230300,内江:101271200,南平:101230900,那曲:101140600,怒江傈僳族自治州:101291400',
+    P: '莆田:101230400,盘锦:101071300,平顶山:101180500,濮阳:101181300,萍乡:101240900,攀枝花:101270200,平凉:101160300,普洱:101290500',
+    Q: '青岛:101120200,泉州:101230500,秦皇岛:101091100,清远:101281300,衢州:101211000,曲靖:101290200,齐齐哈尔:101050200,钦州:101301100,庆阳:101160400,潜江:101201500,琼海:101310600,七台河:101050900,黔东南苗族侗族自治州:101260700,黔南布依族苗族自治州:101260800,黔西南布依族苗族自治州:101260900,琼中黎族苗族自治县:101311900',
+    R: '日照:101121500,日喀则:101140200',
+    S: '上海:101020100,深圳:101280600,苏州:101190400,沈阳:101070100,石家庄:101090100,绍兴:101210500,汕头:101280500,三亚:101310200,宿迁:101191300,商丘:101181000,上饶:101240300,十堰:101201000,韶关:101280200,邵阳:101250900,宿州:101220700,三明:101230800,遂宁:101270700,随州:101201100,汕尾:101282100,绥化:101050500,四平:101060300,松原:101060700,三门峡:101181700,商洛:101110600,朔州:101100900,石嘴山:101170200,双鸭山:101051200,石河子:101131600,神农架:101201700,山南:101140500,双河市:101132400,三沙:101310300',
+    T: '天津:101030100,太原:101100100,台州:101210600,唐山:101090500,泰州:101191200,泰安:101120800,通辽:101080400,天水:101160900,铜陵:101221200,铁岭:101071100,通化:101060400,铜仁:101260400,铜川:101111000,天门:101201600,吐鲁番:101130800,台湾:101340100,塔城地区:101131400,图木舒克:101131800,铁门关:101132000,屯昌:101311100',
+    W: '武汉:101200100,无锡:101190200,温州:101210700,芜湖:101220300,潍坊:101120600,威海:101121300,乌鲁木齐:101130100,渭南:101110500,梧州:101300600,乌兰察布:101080900,乌海:101080300,武威:101160500,吴忠:101170300,万宁:101310800,文昌:101310700,五家渠:101131900,五指山:101310500,文山壮族苗族自治州:101291100',
+    X: '西安:101110100,厦门:101230200,徐州:101190800,西宁:101150100,襄阳:101200200,新乡:101180300,咸阳:101110200,邢台:101090900,孝感:101200400,许昌:101180400,信阳:101180600,湘潭:101250200,咸宁:101200700,宣城:101221300,新余:101241000,忻州:101101000,仙桃:101201400,香港:101320100,锡林郭勒盟:101081000,兴安盟:101081100,新星市:101132500,湘西土家族苗族自治州:101251400,西双版纳傣族自治州:101291000',
+    Y: '烟台:101120500,扬州:101190600,银川:101170100,宜昌:101200900,盐城:101190700,岳阳:101251000,运城:101100800,宜宾:101271100,宜春:101240500,玉林:101300900,营口:101070800,榆林:101110400,永州:101251300,益阳:101250700,阳江:101281800,玉溪:101290400,延安:101110300,阳泉:101100300,鹰潭:101241100,雅安:101271600,云浮:101281400,伊春:101050700,延边朝鲜族自治州:101060900,伊犁哈萨克自治州:101130600,玉树藏族自治州:101150700',
+    Z: '郑州:101180100,珠海:101280700,中山:101281700,淄博:101120300,镇江:101190300,湛江:101281000,株洲:101250300,漳州:101230600,肇庆:101280900,遵义:101260200,舟山:101211100,张家口:101090300,枣庄:101121400,周口:101181400,驻马店:101181600,自贡:101270300,资阳:101271300,昭通:101290700,张家界:101251100,张掖:101160700,中卫:101170500'
+  };
+
+  const CITY_GROUPS = {};
+  const CITY_CODE_MAP = new Map(HOT_CITIES.map(([n, c]) => [c, n]));
+  const CITY_LETTER_BY_CODE = new Map();
+  for (const [letter, str] of Object.entries(RAW_CITY_GROUPS)) {
+    CITY_GROUPS[letter] = str.split(',').map((pair) => {
+      const idx = pair.indexOf(':');
+      const name = pair.slice(0, idx);
+      const code = pair.slice(idx + 1);
+      if (!CITY_CODE_MAP.has(code)) CITY_CODE_MAP.set(code, name);
+      CITY_LETTER_BY_CODE.set(code, letter);
+      return [name, code];
+    });
+  }
+
+  // 全量平铺城市表（热门优先 + A-Z 全部城市，保持向后兼容）
+  const CITIES = (() => {
+    const seen = new Set();
+    const list = [];
+    for (const item of HOT_CITIES) {
+      seen.add(item[1]);
+      list.push(item);
+    }
+    for (const arr of Object.values(CITY_GROUPS)) {
+      for (const item of arr) {
+        if (!seen.has(item[1])) {
+          seen.add(item[1]);
+          list.push(item);
+        }
+      }
+    }
+    return list;
+  })();
+
+  function getCityName(code, extraCities) {
+    const c = String(code || '');
+    if (CITY_CODE_MAP.has(c)) return CITY_CODE_MAP.get(c);
+    if (Array.isArray(extraCities)) {
+      const hit = extraCities.find((x) => String(x[1]) === c);
+      if (hit) return hit[0];
+    }
+    return c ? `当前城市(${c})` : '全国';
+  }
+
+  function parseBossCityGroupMap(raw) {
+    const zd = (raw && raw.zpData) || raw || {};
+    const groups = zd.cityGroup || zd.cityList || [];
+    const seen = new Set(CITIES.map(([, c]) => String(c)));
+    const extra = [];
+    const byLetter = {};
+    const walk = (arr, letterHint) => {
+      if (!Array.isArray(arr)) return;
+      for (const item of arr) {
+        if (!item || typeof item !== 'object') continue;
+        const ch = String(item.firstChar || letterHint || '').trim().toUpperCase();
+        if (Array.isArray(item.cityList)) walk(item.cityList, ch);
+        if (Array.isArray(item.subLevelModelList)) walk(item.subLevelModelList, ch);
+        const code = item.code != null ? String(item.code) : '';
+        const name = String(item.name || '').trim();
+        if (code && name && !seen.has(code)) {
+          seen.add(code);
+          extra.push([name, code]);
+          const targetLetter = /^[A-Z]$/.test(ch) && CITY_GROUPS[ch] ? ch : 'Z';
+          if (!byLetter[targetLetter]) byLetter[targetLetter] = [];
+          byLetter[targetLetter].push([name, code]);
+        }
+      }
+    };
+    walk(groups, '');
+    return { extra, byLetter };
+  }
+
+  function parseBossCityGroups(raw) {
+    return parseBossCityGroupMap(raw).extra;
+  }
+
+  function buildCityOptionsHtml(extraCities) {
+    const hot = CITIES.map(([n, c]) => `<option value="${escapeHtml(c)}">${escapeHtml(n)}</option>`).join('');
+    if (!Array.isArray(extraCities) || !extraCities.length) return hot;
+    const seen = new Set(CITIES.map(([, c]) => String(c)));
+    const filtered = extraCities.filter(([, c]) => !seen.has(String(c)));
+    if (!filtered.length) return hot;
+    const more = filtered.map(([n, c]) => `<option value="${escapeHtml(c)}">${escapeHtml(n)}</option>`).join('');
+    return `<optgroup label="内置城市">${hot}</optgroup><optgroup label="扩展城市">${more}</optgroup>`;
+  }
+
+  /**
+   * 挂载 BOSS 原生风格「请选择城市」弹窗（热门城市 / ABCDE / FGHJ / KLMN / PQRST / WXYZ）
+   * 供工作台 (src/ui.js) 与扩展弹窗 (popup/popup.js) 共用
+   */
+  function mountCityDialog(dialog, opts = {}) {
+    if (!dialog) return null;
+    const { getSelectedCode = () => '101010100', onSelect = () => {}, getTrigger = () => null } = opts;
+    const hotCodeSet = new Set(HOT_CITIES.map(([, c]) => c));
+    let activeTabKey = 'hot';
+    let extraByLetter = {};
+
+    dialog.innerHTML = `
+      <div class="zd-cp-box">
+        <div class="zd-cp-hd">
+          <span class="zd-cp-title">请选择城市</span>
+          <button type="button" class="zd-cp-close" aria-label="关闭" title="关闭 (Esc)">
+            <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
+              <path d="M1 1L13 13M13 1L1 13" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" />
+            </svg>
+          </button>
+        </div>
+        <div class="zd-cp-tabs" role="tablist" aria-label="城市分组"></div>
+        <div class="zd-cp-body"></div>
+      </div>
+    `;
+
+    const tabsWrap = dialog.querySelector('.zd-cp-tabs');
+    const bodyWrap = dialog.querySelector('.zd-cp-body');
+    const closeBtn = dialog.querySelector('.zd-cp-close');
+
+    function tabKeyForCode(code) {
+      const c = String(code || '');
+      if (!c || hotCodeSet.has(c)) return 'hot';
+      let letter = CITY_LETTER_BY_CODE.get(c) || '';
+      if (!letter) {
+        for (const [ltr, arr] of Object.entries(extraByLetter)) {
+          if (arr.some(([, ec]) => String(ec) === c)) { letter = ltr; break; }
+        }
+      }
+      if (!letter) return 'hot';
+      const hit = CITY_TABS.find((t) => t.letters.includes(letter));
+      return hit ? hit.key : 'hot';
+    }
+
+    function renderTabs() {
+      tabsWrap.innerHTML = '';
+      CITY_TABS.forEach((tab, idx) => {
+        const on = tab.key === activeTabKey;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.role = 'tab';
+        btn.dataset.tabKey = tab.key;
+        btn.className = 'zd-cp-tab' + (on ? ' active' : '');
+        btn.setAttribute('aria-selected', String(on));
+        btn.tabIndex = on ? 0 : -1;
+        btn.textContent = tab.label;
+        btn.onclick = () => {
+          activeTabKey = tab.key;
+          renderTabs();
+          renderBody();
+        };
+        btn.onkeydown = (e) => {
+          const map = { ArrowLeft: idx - 1, ArrowRight: idx + 1, Home: 0, End: CITY_TABS.length - 1 };
+          if (!Object.prototype.hasOwnProperty.call(map, e.key)) return;
+          e.preventDefault();
+          const next = CITY_TABS[(map[e.key] + CITY_TABS.length) % CITY_TABS.length];
+          activeTabKey = next.key;
+          renderTabs();
+          renderBody();
+          tabsWrap.querySelector(`.zd-cp-tab[data-tab-key="${next.key}"]`)?.focus({ preventScroll: true });
+        };
+        tabsWrap.appendChild(btn);
+      });
+    }
+
+    function makeCityBtn(name, code, curCode) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'zd-cp-city' + (String(code) === String(curCode) ? ' selected' : '');
+      btn.dataset.code = code;
+      btn.textContent = name;
+      btn.title = name;
+      btn.onclick = () => {
+        onSelect(String(code), name);
+        close();
+      };
+      return btn;
+    }
+
+    function renderBody() {
+      bodyWrap.innerHTML = '';
+      const curCode = String(getSelectedCode() || '');
+      const tab = CITY_TABS.find((t) => t.key === activeTabKey) || CITY_TABS[0];
+
+      if (tab.key === 'hot') {
+        const grid = document.createElement('div');
+        grid.className = 'zd-cp-hot';
+        HOT_CITIES.forEach(([name, code]) => {
+          grid.appendChild(makeCityBtn(name, code, curCode));
+        });
+        bodyWrap.appendChild(grid);
+        return;
+      }
+
+      const panel = document.createElement('div');
+      panel.className = 'zd-cp-letters';
+      tab.letters.forEach((letter) => {
+        const baseList = CITY_GROUPS[letter] || [];
+        const extList = extraByLetter[letter] || [];
+        const merged = extList.length ? [...baseList, ...extList] : baseList;
+        if (!merged.length) return;
+
+        const row = document.createElement('div');
+        row.className = 'zd-cp-row';
+
+        const lbl = document.createElement('span');
+        lbl.className = 'zd-cp-letter';
+        lbl.textContent = letter;
+
+        const list = document.createElement('div');
+        list.className = 'zd-cp-list';
+        merged.forEach(([name, code]) => {
+          list.appendChild(makeCityBtn(name, code, curCode));
+        });
+
+        row.appendChild(lbl);
+        row.appendChild(list);
+        panel.appendChild(row);
+      });
+      bodyWrap.appendChild(panel);
+    }
+
+    function close() {
+      if (dialog.open) dialog.close();
+    }
+
+    function open() {
+      activeTabKey = tabKeyForCode(getSelectedCode());
+      renderTabs();
+      renderBody();
+      if (!dialog.open) {
+        if (typeof dialog.showModal === 'function') dialog.showModal();
+        else dialog.setAttribute('open', '');
+      }
+      tabsWrap.querySelector('.zd-cp-tab.active')?.focus({ preventScroll: true });
+    }
+
+    closeBtn.onclick = close;
+    dialog.addEventListener('click', (e) => {
+      if (e.target === dialog) close();
+    });
+    dialog.addEventListener('close', () => {
+      const trigger = getTrigger();
+      if (trigger && typeof trigger.focus === 'function') {
+        trigger.focus({ preventScroll: true });
+      }
+    });
+
+    return {
+      open,
+      close,
+      setExtraByLetter(byLetter) {
+        extraByLetter = byLetter && typeof byLetter === 'object' ? byLetter : {};
+        if (dialog.open) renderBody();
+      }
+    };
+  }
 
   const DEGREES = ['初中及以下', '中专/中技', '高中', '大专', '本科', '硕士', '博士', '学历不限'];
   const SCALES = ['0-20人', '20-99人', '100-499人', '500-999人', '1000-9999人', '10000人以上'];
@@ -98,15 +380,18 @@
   ];
 
   const DEFAULT_REPLY_PROMPT =
-    '你是求职者的聊天助理。请阅读下面的 BOSS 直聘聊天记录，以求职者本人的口吻，写出 3 条可以直接发送的回复建议。\n' +
-    '要求：\n1. 每条 30~90 字，先回应招聘方最后一条消息，再补充一个与岗位相关的亮点或一个具体问题。\n' +
-    '2. 语气真诚自然，不油腻、不堆砌形容词，不使用「尊敬的」等模板化称呼。\n' +
-    '3. 不编造简历中没有的经历；薪资、到岗时间等不确定信息要留有余地。\n' +
-    '4. 严格只返回 JSON 字符串数组，例如 ["...","...","..."]，不要解释。\n\n' +
+    '你是求职者的专属面试推进助手。请结合求职者的在线简历、目标岗位 JD 描述、招聘方（HR/业务方）信息以及当前聊天记录，以求职者本人的口吻，写出 3 条可以直接发送的下一步回复话术，核心目标是【自然高效推进到面试邀约】。\n' +
+    '要求：\n' +
+    '1. 3 条回复分别采用不同推进角度：第 1 条紧扣对方最后一句并锚定简历中最匹配 JD 的具体项目/技术亮点；第 2 条简短干练，顺势给出方便沟通/约面的具体时间窗口；第 3 条结合 JD 业务痛点提一个有含金量的问题拉近距离并推动下一步。\n' +
+    '2. 每条 35~95 字，口语自然真诚，不油腻、不用「尊敬的」等模板词，根据招聘方身份（人事/HRBP 偏重匹配与约面效率，技术/业务负责人偏重落地细节）微调措辞。\n' +
+    '3. 严格基于简历事实，不虚构任何未出现的项目、年限或大厂经历；薪资与到岗时间留有余地。\n' +
+    '4. 严格只返回 JSON 字符串数组，例如 ["...","...","..."]，不要输出解释或 markdown。\n\n' +
     '【回复风格】{{style}}\n【补充要求】{{extra}}\n' +
-    '【候选人简历】\n{{resume}}\n\n' +
-    '【岗位】{{jobName}} | {{company}}\n' +
-    '【聊天记录】\n{{chat}}';
+    '【求职者在线简历 / 亮点】\n{{resume}}\n\n' +
+    '【目标岗位】{{jobName}} | {{company}} | {{salary}}\n' +
+    '【职位 JD 描述】\n{{jd}}\n\n' +
+    '【招聘方信息】{{bossInfo}}\n' +
+    '【当前对话记录】\n{{chat}}';
 
   const DEFAULT_PROFILE_SETTINGS = {
     // 搜索与活跃度
@@ -161,8 +446,8 @@
     resumeText: '',
     aiGreetingPrompt: DEFAULT_GREETING_PROMPT,
     aiMatchPrompt: DEFAULT_MATCH_PROMPT,
-    // 聊天页 AI 回复助手（默认关闭，需用户主动开启）
-    aiReplyEnabled: false,
+    // 聊天页 AI 回复助手（默认开启，进入聊天页即显示右下角助手，仅填入不自动发送）
+    aiReplyEnabled: true,
     aiReplyStyle: 'warm',
     aiReplyExtraPrompt: '',
     aiReplyPrompt: DEFAULT_REPLY_PROMPT
@@ -691,7 +976,9 @@
 
   global.ZD = {
     ACTIVE_LEVELS, UNKNOWN_RANK, parseActiveRank, rankLabel,
-    CITIES, DEGREES, SCALES, EXPERIENCES, OUTSOURCE_COMPANIES,
+    HOT_CITIES, CITY_TABS, CITY_GROUPS, CITIES, getCityName,
+    parseBossCityGroups, parseBossCityGroupMap, buildCityOptionsHtml, mountCityDialog,
+    DEGREES, SCALES, EXPERIENCES, OUTSOURCE_COMPANIES,
     AI_PRESETS, DEFAULT_GREETING_PROMPT, DEFAULT_MATCH_PROMPT,
     REPLY_STYLES, DEFAULT_REPLY_PROMPT,
     DEFAULT_SETTINGS: DEFAULT_PROFILE_SETTINGS, DEFAULT_PROFILE_SETTINGS,

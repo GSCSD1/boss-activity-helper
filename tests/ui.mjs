@@ -76,8 +76,8 @@ test('在吸顶边界上下移动 1px 时不会反复切换布局', async (t) =>
   await scrollToY(page, 900);
   const docked = await panel.boundingBox();
   assert.equal(await panel.evaluate((el) => getComputedStyle(el).position), 'fixed');
-  // v0.3 紧凑工作台实测约 226px，留 14px 余量，同时仍能挡住「整块长列表被当成紧凑态」。
-  assert.ok(docked.y >= 96 && docked.y <= 116 && docked.height < 240, JSON.stringify(docked));
+  // 展开态工作台直接贴齐视口最顶部 (y=0) 定住，同时隐藏宿主冗余顶栏。
+  assert.ok(docked.y >= 0 && docked.y <= 12 && docked.height < 240, JSON.stringify(docked));
   await scrollToY(page, 0);
   const edge = Math.ceil(initial.y - docked.y);
   const states = [];
@@ -221,4 +221,29 @@ test('同一职位补全信息后更新卡片，投递反馈不滞留在发送�
   assert.equal(await page.textContent('.zd-sal2'), '25-35K');
   assert.equal(await page.textContent('.zd-apply-lbl'), '已打招呼');
   assert.ok(await page.locator('.zd-mini-apply').isDisabled());
+});
+
+test('工作台点击城市按钮打开「请选择城市」对话框，切换分组选城并归还焦点', async (t) => {
+  const page = await mount(t);
+  assert.equal(await page.textContent('.zd-city-lbl'), '北京');
+  await page.locator('.zd-city-btn').click();
+  const dialog = page.locator('.zd-city-dialog');
+  assert.ok(await dialog.isVisible());
+  assert.deepEqual(
+    await dialog.locator('.zd-cp-tab').allTextContents(),
+    ['热门城市', 'ABCDE', 'FGHJ', 'KLMN', 'PQRST', 'WXYZ']
+  );
+
+  await dialog.locator('.zd-cp-tab[data-tab-key="WXYZ"]').click();
+  await dialog.locator('.zd-cp-city', { hasText: '珠海' }).click();
+  assert.ok(await dialog.isHidden());
+  assert.equal(await page.textContent('.zd-city-lbl'), '珠海');
+  assert.equal(await page.evaluate(() => window.ui.readSettings().city), '101280700');
+  assert.ok(await page.locator('.zd-city-btn').evaluate((el) => el === document.activeElement));
+
+  // 再次打开时自动定位到已选城市所在的 WXYZ 分组，点击右上角 × 可关闭
+  await page.locator('.zd-city-btn').click();
+  assert.equal(await dialog.locator('.zd-cp-tab.active').getAttribute('data-tab-key'), 'WXYZ');
+  await dialog.locator('.zd-cp-close').click();
+  assert.ok(await dialog.isHidden());
 });

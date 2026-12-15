@@ -138,3 +138,21 @@ test('切换方案会载入对应设置并写回当前方案', async (t) => {
   assert.equal(info.apply, true);
   assert.equal(info.title, '后端 · 杭州');
 });
+
+test('点击工作城市弹出「请选择城市」分页对话框，支持热门与拼音首字母选城并同步存储', async (t) => {
+  const page = await openPopup(t);
+  assert.equal(await page.textContent('#cityLabel'), '上海');
+  await page.click('#cityBtn');
+  const dialog = page.locator('#cityDialog');
+  assert.ok(await dialog.isVisible());
+  const tabTexts = await dialog.locator('.zd-cp-tab').allTextContents();
+  assert.deepEqual(tabTexts, ['热门城市', 'ABCDE', 'FGHJ', 'KLMN', 'PQRST', 'WXYZ']);
+  assert.equal(await dialog.locator('.zd-cp-hot .zd-cp-city').count(), 15);
+
+  await dialog.locator('.zd-cp-tab[data-tab-key="ABCDE"]').click();
+  await dialog.locator('.zd-cp-city', { hasText: '鞍山' }).click();
+  assert.ok(await dialog.isHidden());
+  assert.equal(await page.textContent('#cityLabel'), '鞍山');
+  assert.equal(await page.evaluate(() => document.getElementById('city').value), '101070300');
+  await page.waitForFunction(() => window.__writes.some((w) => w.zdtd_settings?.city === '101070300'));
+});
