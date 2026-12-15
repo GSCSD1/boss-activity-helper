@@ -951,6 +951,7 @@
 /* ------------------------------------------------------------------ 原生 BOSS 页面职位卡片装饰 */
 .zd-card.zd-pass { box-shadow: inset 3px 0 0 #2f9d86; }
 .zd-card.zd-fail { opacity: .42; }
+.zd-card.zd-unscreened { opacity: .68; box-shadow: inset 3px 0 0 #cbd5e1; }
 .zd-card.zd-hidden { display: none !important; }
 .zd-badge {
   position: static;

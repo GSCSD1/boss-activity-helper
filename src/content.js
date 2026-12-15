@@ -4,7 +4,7 @@
   window.__zdtdContent = true;
 
   const {
-    DEFAULT_PROFILE_SETTINGS, UNKNOWN_RANK, splitWords,
+    DEFAULT_PROFILE_SETTINGS, UNKNOWN_RANK, DEGREES, SCALES, EXPERIENCES, splitWords,
     parseActiveRank, createProfile, normalizeStore, sanitizeSettings, summarizeActiveRules, todayKey,
     renderTemplate, parseAiMatchResponse, cleanGreetingText,
     escapeRegex, sanitizeFilename, pruneCache, pruneAppliedMap,
@@ -39,6 +39,8 @@
   let running = false;
   let stopFlag = false;
   let checkedCount = 0;
+  let netCheckedCount = 0;
+  let activeRunCtx = null;
   let apiHasMore = null;
   let lastListApiUrl = '';
   let lastApiPage = 0;
@@ -324,6 +326,7 @@
       scale: it.brandScaleName,
       industry: it.brandIndustry,
       online: !!it.bossOnline,
+      listActiveText: it.bossOnline ? '在线' : (it.activeTimeDesc || it.bossActiveTimeDesc || ''),
       proxyJob: it.proxyJob === 1 || it.proxyJob === true,
       contacted: !!(it.contact || it.hasContact || it.isContact),
       skills: (it.skills || []).join('/'),
@@ -368,7 +371,35 @@
       const j = jobs.get(e.data.id);
       if (j) {
         if (e.data.jd && !j.jd) j.jd = e.data.jd;
-        if (e.data.contacted) j.contacted = true;
+        if (e.data.contacted) {
+          j.contacted = true;
+          j.siteContacted = true;
+        }
+        // 用户手动点击卡片触发 BOSS 原生 card.json 时，零额外请求实时完成该卡片核验
+        if (hasScreenedCurrentSearch && !running && (j.status === 'pending' || j.status === 'skip')) {
+          if (e.data.activeText) {
+            j.activeText = e.data.activeText;
+            j.activeRank = parseActiveRank(e.data.activeText);
+          }
+          const runCtx = { seenCompanies: new Set(), appliedIds: new Set(Object.keys(appliedMap)) };
+          jobs.forEach((x) => { if (x.status === 'pass' && x.company) runCtx.seenCompanies.add(x.company.toLowerCase()); });
+          const r1 = evaluateBasic(j, settings, runCtx);
+          if (!r1.pass) {
+            j.status = 'fail';
+            j.reason = r1.reason;
+          } else if (j.activeRank != null) {
+            const r2 = evaluateDetail(j, settings);
+            if (!r2.pass) {
+              j.status = 'fail';
+              j.reason = r2.reason;
+            } else if (!settings.aiMatchEnabled) {
+              j.status = 'pass';
+              j.reason = '';
+            }
+          }
+          decorateAll();
+          refreshAllViews();
+        }
       }
       saveCacheSoon();
       scheduleDecorate();
@@ -388,7 +419,7 @@
   }
 
   function cardOf(a) {
-    return a.closest('li.job-card-wrapper, li.job-card-box, li.job-card-item') || a.closest('li') || a.parentElement;
+    return a.closest('.job-card-wrapper, .job-card-box, .job-card-item, li[ka*="search_list"]') || a.closest('li') || a.parentElement;
   }
 
   function scanDom() {
@@ -408,6 +439,12 @@
       const q = (sel) => { const el = card.querySelector(sel); return el ? el.textContent.trim() : ''; };
       const imgSrc = (sel) => { const el = card.querySelector(sel); return (el && el.getAttribute('src')) || ''; };
       const cardText = card.textContent || '';
+      const tagTexts = [...card.querySelectorAll('.tag-list li, .job-tag-list li, .company-tag-list li, .tag-list span')]
+        .map((el) => el.textContent.trim())
+        .filter(Boolean);
+      const exp = tagTexts.find((t) => EXPERIENCES.includes(t)) || '';
+      const degree = tagTexts.find((t) => DEGREES.includes(t)) || '';
+      const scale = tagTexts.find((t) => SCALES.includes(t)) || '';
       upsertJob({
         src: 'dom',
         id,
@@ -417,6 +454,9 @@
         salary: q('.salary, .job-salary'),
         company: q('.company-name, .boss-name, .company-text h3'),
         city: q('.job-area, .company-location'),
+        exp,
+        degree,
+        scale,
         online: !!card.querySelector('.boss-online-tag, .boss-online-icon'),
         contacted: /继续沟通/.test(cardText),
         brandLogo: imgSrc('.company-logo img, .brand-logo img, img[class*="logo"]'),
@@ -521,13 +561,12 @@
     if (!job.securityId) return null;
     const url = `/wapi/zpgeek/job/card.json?securityId=${encodeURIComponent(job.securityId)}&lid=${encodeURIComponent(job.lid || '')}`;
     const json = await bossRequest(url);
-    if (json.code !== 0 || !json.zpData) return null;
-    const c = json.zpData.jobCard || {};
+    if (json.code !== 0 || !json.zpData || !json.zpData.jobCard) return null;
+    const c = json.zpData.jobCard;
     const activeText = (c.online || c.bossOnline) ? '在线' : (c.activeTimeDesc || '');
     const jd = c.postDescription || '';
     const contacted = !!c.contact;
-    if (!activeText && !jd) return null;
-    return { activeText, jd, contacted };
+    return { activeText, jd, contacted, ok: true };
   }
 
   async function viaDetailHtml(job) {
@@ -563,25 +602,47 @@
     const cacheHasJd = c && c.jd !== undefined && (c.jd !== '' || !requireJd);
     const cachedContacted = !!(c && (c.contactedBy ? c.contactedBy[accountKey] : (accountKey === 'default' && c.contacted)));
     if (cacheFresh && (!requireJd || cacheHasJd)) {
-      return { text: c.text || '', jd: c.jd || '', contacted: cachedContacted, cached: true };
+      return { text: c.text || '', jd: c.jd || '', contacted: cachedContacted, cached: true, reqCount: 0 };
     }
     if (job.online && !requireJd) {
-      return { text: '在线', jd: (c && c.jd) || job.jd || '', contacted: !!job.contacted, cached: true };
+      return { text: '在线', jd: (c && c.jd) || job.jd || '', contacted: !!job.contacted, cached: true, reqCount: 0 };
+    }
+    if (job.listActiveText && !requireJd) {
+      return { text: job.listActiveText, jd: (c && c.jd) || job.jd || '', contacted: !!job.contacted, cached: true, reqCount: 0 };
     }
     // 选「仅在线」且不需 JD 时，列表接口已提供 bossOnline=false，无需再发详情请求（零风控直筛）
     if (settings.maxActiveRank === 0 && !requireJd && !settings.keepUnknown && job.src === 'api' && !job.online) {
-      return { text: '非在线', jd: (c && c.jd) || job.jd || '', contacted: !!job.contacted, cached: true };
+      return { text: '非在线', jd: (c && c.jd) || job.jd || '', contacted: !!job.contacted, cached: true, reqCount: 0 };
     }
 
     let got = null;
+    let reqCount = 0;
     // 优先使用轻量的 card.json（与网页端点击卡片同源），减少触发 detail.json 高风控限流；默认不再自动抓 HTML 页面
     const channels = settings.allowHtmlFallback ? [viaCardApi, viaDetailApi, viaDetailHtml] : [viaCardApi, viaDetailApi];
-    for (const fn of channels) {
+    for (let i = 0; i < channels.length; i++) {
+      if (stopFlag) break;
+      // 同一职位回退到第二个接口（如 detail.json）前插入随机间隔，杜绝 0ms 双连击触发 code=37
+      if (i > 0 && reqCount > 0) {
+        await waitOrStop(rand(900, 1600));
+        if (stopFlag) break;
+      }
       try {
-        const res = await fn(job);
-        if (res && (res.activeText || (requireJd && res.jd))) {
-          got = res;
-          if (!requireJd || res.jd) break;
+        reqCount++;
+        const res = await channels[i](job);
+        if (res) {
+          got = {
+            activeText: res.activeText || (got && got.activeText) || '',
+            jd: res.jd || (got && got.jd) || '',
+            contacted: !!(res.contacted || (got && got.contacted))
+          };
+          // 若 card.json 已成功返回（含该 HR 本身未公开活跃度的情况），且无需 JD，不再补发高风控 detail.json
+          if (!requireJd && (res.ok || res.activeText)) break;
+          // 若已拿到明确活跃度且已不满足阈值，直接结束，不再浪费 detail.json 额度拉 JD
+          if (res.activeText) {
+            const rank = parseActiveRank(res.activeText);
+            if (rank !== UNKNOWN_RANK && rank > settings.maxActiveRank) break;
+          }
+          if (requireJd && got.jd) break;
         }
       } catch (e) {
         if (e instanceof SecurityError) throw e;
@@ -594,7 +655,7 @@
     if (contacted) contactedBy[accountKey] = true;
     cache[job.id] = { text, jd: jd.slice(0, 2600), contactedBy, t: Date.now() };
     saveCacheSoon();
-    return { text, jd, contacted, cached: false };
+    return { text, jd, contacted, cached: false, reqCount };
   }
 
   // ---------------------------------------------------------------- AI 后台桥接
@@ -971,6 +1032,8 @@
     if (d.jd) job.jd = d.jd;
     if (d.contacted) job.contacted = true;
     checkedCount++;
+    const reqCount = d.reqCount || (d.cached ? 0 : 1);
+    if (reqCount > 0) netCheckedCount += reqCount;
 
     const r2 = evaluateDetail(job, settings);
     if (!r2.pass) {
@@ -978,7 +1041,7 @@
       job.reason = r2.reason;
       incBreakdown(r2.category);
       addLog('fail', r2.category, `${job.name} @ ${job.company} — ${r2.reason}`);
-      return { requested: !d.cached, applied: false };
+      return { requested: !d.cached, reqCount, applied: false };
     }
 
     // 阶段 3：可选 AI 岗位匹配度筛选
@@ -989,7 +1052,7 @@
         job.status = 'fail';
         job.reason = r3.reason;
         incBreakdown(r3.category);
-        return { requested: !d.cached, applied: false };
+        return { requested: !d.cached, reqCount, applied: false };
       }
     }
 
@@ -1012,7 +1075,7 @@
         applied = true;
       }
     }
-    return { requested: !d.cached, applied };
+    return { requested: !d.cached, reqCount, applied };
   }
 
   async function fetchNextListPageViaApi() {
@@ -1119,12 +1182,14 @@
     hasScreenedCurrentSearch = true;
     stopFlag = false;
     checkedCount = 0;
+    netCheckedCount = 0;
     breakdown = {};
     jobs.forEach((j) => { j.status = 'pending'; j.reason = ''; });
     const runCtx = {
       seenCompanies: new Set(),
       appliedIds: new Set(Object.keys(appliedMap))
     };
+    activeRunCtx = runCtx;
 
     ui.renderRunButton(true, settings.workMode);
     ui.renderBreakdown(breakdown);
@@ -1132,14 +1197,30 @@
     addLog('pass', '开始', `启动${settings.workMode === 'apply' ? '筛选+自动投递' : '筛选'}（活跃度≤${settings.maxActiveRank}，最多查 ${settings.maxJobs} 个）`);
 
     let netBurst = 0;
+    let deepCooldownStage = 0;
     async function maybeCooldown() {
       const limit = Number(settings.batchSize) || 0;
-      const sec = Number(settings.batchCooldownSec) || 0;
-      if (limit <= 0 || sec <= 0 || netBurst < limit) return;
+      const baseSec = Number(settings.batchCooldownSec) || 0;
+      if (limit <= 0 || baseSec <= 0 || netBurst < limit) return;
       netBurst = 0;
+      // 随本轮累计网络详情请求量阶梯加长冷却（>60 次 +50%，>120 次 +100%），显著降低 code=37 风控触发率
+      let sec = baseSec;
+      if (netCheckedCount >= 120) {
+        sec = Math.min(90, Math.round(baseSec * 2));
+        if (deepCooldownStage < 2) {
+          deepCooldownStage = 2;
+          addLog('ai', '风控保护', `本轮已累计网络查详情 ${netCheckedCount} 次，自动加倍分段冷却至 ${sec}s 降低环境异常风险`);
+        }
+      } else if (netCheckedCount >= 60) {
+        sec = Math.min(60, Math.round(baseSec * 1.5));
+        if (deepCooldownStage < 1) {
+          deepCooldownStage = 1;
+          addLog('ai', '风控保护', `本轮已累计网络查详情 ${netCheckedCount} 次，自动延长分段冷却至 ${sec}s`);
+        }
+      }
       addLog('ai', '冷却', `已连续请求 ${limit} 次，暂停 ${sec} 秒降低风控风险`);
       for (let left = sec; left > 0 && !stopFlag; left--) {
-        ui.setStatus(`防风控分段冷却中（${left}s 后继续）…`);
+        ui.setStatus(`防风控分段冷却中（${left}s 后继续，本轮网络请求 ${netCheckedCount} 次）…`);
         await waitOrStop(1000);
       }
     }
@@ -1159,9 +1240,18 @@
         }
         for (const job of list) {
           if (stopFlag) break;
+          if (job.status !== 'pending') continue;
           if (checkedCount >= settings.maxJobs) {
-            job.status = 'skip';
-            job.reason = '超出本轮检查上限';
+            // 即使达到本轮详情上限，仍免费执行一阶段本地基础筛选，不让明显不符合的卡片裸露
+            const r1 = evaluateBasic(job, settings, runCtx);
+            if (!r1.pass) {
+              job.status = 'fail';
+              job.reason = r1.reason;
+              incBreakdown(r1.category);
+            } else {
+              job.status = 'skip';
+              job.reason = '超出本轮检查上限';
+            }
             continue;
           }
           ui.setStatus(`检查活跃度 ${checkedCount + 1}/${Math.min(settings.maxJobs, Math.max(jobs.size, checkedCount + 1))}：${job.name || ''}`);
@@ -1169,7 +1259,7 @@
           decorateAll();
           refreshAllViews();
           if (stopFlag) break;
-          if (res.requested) netBurst++;
+          if (res.reqCount > 0) netBurst += res.reqCount;
           if (res.applied) netBurst++;
           await maybeCooldown();
           if (stopFlag) break;
@@ -1205,7 +1295,8 @@
       }
     } finally {
       running = false;
-      // 提前停止（如到达每日投递上限）时，对剩余待处理卡片立即执行零请求本地预筛，避免已明确不符的卡片裸露
+      activeRunCtx = null;
+      // 提前停止（如到达每日投递上限或触发风控）时，对剩余待处理卡片立即执行零请求本地预筛，避免已明确不符的卡片裸露
       quickFilterLatePendingJobs();
       decorateAll();
       refreshAllViews();
@@ -1331,19 +1422,63 @@
   }
 
   // ---------------------------------------------------------------- 页面卡片标记
-  /** 筛选结束后若用户继续手动滚动加载了新卡片（或提前触发上限停止），零请求本地预筛 Stage1 与缓存活跃度，避免不符卡片裸露 */
+  /**
+   * 零请求本地预筛：
+   * - 筛选运行期间：对滚动新加载的 pending 卡片立即执行一阶段规则预筛，提前隐藏明显不符项（不等待详情轮询慢慢爬到末尾）
+   * - 筛选停止/完成后：对继续向下滚动加载的新卡片及 skip 卡片，执行一阶段规则 + 缓存活跃度 +「仅在线」零请求直筛，杜绝越往下拉不符项越多
+   */
   function quickFilterLatePendingJobs() {
-    if (running || !hasScreenedCurrentSearch || !settings.hideUnmatched) return;
-    const runCtx = { seenCompanies: new Set(), appliedIds: new Set(Object.keys(appliedMap)) };
-    jobs.forEach((j) => {
-      if (j.status === 'pass' && j.company) runCtx.seenCompanies.add(j.company.toLowerCase());
-    });
+    if (!hasScreenedCurrentSearch) return;
+    const runCtx = running && activeRunCtx
+      ? activeRunCtx
+      : { seenCompanies: new Set(), appliedIds: new Set(Object.keys(appliedMap)) };
+    if (!running) {
+      jobs.forEach((j) => {
+        if (j.status === 'pass' && j.company) runCtx.seenCompanies.add(j.company.toLowerCase());
+      });
+    }
+    const needJd = needsJdText(settings);
+    const onlineOnlyFast = settings.maxActiveRank === 0 && !needJd && !settings.aiMatchEnabled;
+    let changed = false;
+
     for (const job of jobs.values()) {
-      if (job.status !== 'pending') continue;
+      if (running) {
+        if (job.status !== 'pending') continue;
+        const r1 = evaluateBasic(job, settings, runCtx);
+        if (!r1.pass) {
+          job.status = 'fail';
+          job.reason = r1.reason;
+          incBreakdown(r1.category);
+          addLog('fail', r1.category, `${job.name} @ ${job.company} — ${r1.reason}`);
+          changed = true;
+        }
+        continue;
+      }
+
+      if (job.status !== 'pending' && job.status !== 'skip') continue;
       const r1 = evaluateBasic(job, settings, runCtx);
       if (!r1.pass) {
         job.status = 'fail';
         job.reason = r1.reason;
+        changed = true;
+        continue;
+      }
+      // 「仅在线」且无需 JD/AI 时，列表接口已提供在线态，下拉新卡片 0 请求 100% 即时判定
+      if (onlineOnlyFast && job.src === 'api') {
+        if (job.online) {
+          job.activeText = '在线';
+          job.activeRank = 0;
+          job.status = 'pass';
+          job.reason = '';
+          if (job.company) runCtx.seenCompanies.add(job.company.toLowerCase());
+          changed = true;
+        } else if (!settings.keepUnknown) {
+          job.activeText = '非在线';
+          job.activeRank = UNKNOWN_RANK;
+          job.status = 'fail';
+          job.reason = '活跃度：非在线';
+          changed = true;
+        }
         continue;
       }
       const c = cache[job.id];
@@ -1358,9 +1493,16 @@
         if (!r2.pass) {
           job.status = 'fail';
           job.reason = r2.reason;
+          changed = true;
+        } else if (!settings.aiMatchEnabled && (!needJd || job.jd)) {
+          job.status = 'pass';
+          job.reason = '';
+          if (job.company) runCtx.seenCompanies.add(job.company.toLowerCase());
+          changed = true;
         }
       }
     }
+    return changed;
   }
 
   let decoTimer = null;
@@ -1371,9 +1513,10 @@
       if (ui && ui.ensureMounted) ui.ensureMounted();
       syncDetectedAccount().catch(() => {});
       scanDom();
-      quickFilterLatePendingJobs();
+      const changed = quickFilterLatePendingJobs();
       decorateAll();
-      updateStats();
+      if (changed) refreshAllViews();
+      else updateStats();
     }, 300);
   }
 
@@ -1388,16 +1531,19 @@
       seen.add(card);
       const job = jobs.get(id);
       if (!job) return;
+      const isUnscreened = hasScreenedCurrentSearch && !running && (job.status === 'pending' || job.status === 'skip');
       card.classList.add('zd-card');
       card.classList.toggle('zd-pass', job.status === 'pass');
       card.classList.toggle('zd-fail', job.status === 'fail');
+      card.classList.toggle('zd-unscreened', isUnscreened);
       card.classList.toggle('zd-hidden', settings.hideUnmatched && job.status === 'fail');
       let badge = card.querySelector('.zd-badge');
       const passLabel = `${job.activeText}${job.aiScore != null ? ` · AI ${job.aiScore}分` : ''}${job.applied ? ' · 已投递' : ''}`;
       const text = job.status === 'checking' ? '检测中…'
         : job.status === 'pass' ? passLabel
           : job.status === 'fail' ? `已筛除 · ${job.reason}`
-            : (cache[id] && cache[id].text ? cache[id].text : (job.online ? '在线' : ''));
+            : isUnscreened ? '待核验活跃度（点卡片或继续筛选）'
+              : (cache[id] && cache[id].text ? cache[id].text : (job.online ? '在线' : ''));
       if (!text) { if (badge) badge.remove(); return; }
       const tagList = card.querySelector('.tag-list, .job-tag-list');
       if (!badge) {
