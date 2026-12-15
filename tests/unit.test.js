@@ -302,3 +302,44 @@ test('parseAiMatchResponse 兼容 Markdown JSON 代码块与边界分数', () =>
   assert.strictEqual(fenced.score, 100);
   assert.strictEqual(fenced.reason, '非常匹配');
 });
+
+test('parseAiReplies 解析 JSON 数组、对象包裹与编号列表', () => {
+  assert.deepStrictEqual(
+    [...ZD.parseAiReplies('["您好，方便约个时间聊聊吗？", "我对这个岗位很感兴趣，方便发简历吗？"]')],
+    ['您好，方便约个时间聊聊吗？', '我对这个岗位很感兴趣，方便发简历吗？']
+  );
+  assert.deepStrictEqual(
+    [...ZD.parseAiReplies('```json\n{"replies":["第一条回复内容","第二条回复内容","第三条回复内容"]}\n```')],
+    ['第一条回复内容', '第二条回复内容', '第三条回复内容']
+  );
+  assert.deepStrictEqual(
+    [...ZD.parseAiReplies('1. 您好，我做过类似的中台项目。\n2、方便约个时间详细聊聊吗？\n（3）我的到岗时间是一周内。')],
+    ['您好，我做过类似的中台项目。', '方便约个时间详细聊聊吗？', '我的到岗时间是一周内。']
+  );
+  assert.deepStrictEqual([...ZD.parseAiReplies('')], []);
+  assert.deepStrictEqual([...ZD.parseAiReplies('好的，收到')], ['好的，收到']);
+});
+
+test('parseAiReplies 去重、去引号并限制条数', () => {
+  const list = ZD.parseAiReplies('["“同一条回复”","同一条回复","第三条","第四条","第五条","第六条"]', 3);
+  assert.deepStrictEqual([...list], ['同一条回复', '第三条', '第四条']);
+  assert.strictEqual(ZD.DEFAULT_PROFILE_SETTINGS.aiReplyEnabled, false);
+  assert.strictEqual(ZD.DEFAULT_PROFILE_SETTINGS.aiReplyStyle, 'warm');
+  assert.ok(ZD.DEFAULT_REPLY_PROMPT.includes('{{chat}}'));
+  assert.ok(ZD.REPLY_STYLES.some((x) => x.value === 'pro'));
+});
+
+test('sanitizeSettings 规范化聊天回复助手配置', () => {
+  const s = ZD.sanitizeSettings({
+    aiReplyEnabled: 1,
+    aiReplyStyle: 'unknown',
+    aiReplyExtraPrompt: 'x'.repeat(500),
+    aiReplyPrompt: ''
+  });
+  assert.strictEqual(s.aiReplyEnabled, true);
+  assert.strictEqual(s.aiReplyStyle, 'warm');
+  assert.strictEqual(s.aiReplyExtraPrompt.length, 300);
+  assert.strictEqual(s.aiReplyPrompt, ZD.DEFAULT_REPLY_PROMPT);
+  assert.strictEqual(ZD.sanitizeSettings({ aiReplyStyle: 'pro' }).aiReplyStyle, 'pro');
+  assert.strictEqual(ZD.sanitizeSettings({ aiReplyPrompt: 'y'.repeat(5000) }).aiReplyPrompt.length, 4000);
+});

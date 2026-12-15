@@ -89,6 +89,25 @@
     '【候选人简历】\n{{resume}}\n\n' +
     '【岗位】{{jobName}} | {{company}} | {{salary}} | {{exp}} | {{degree}}\n【职位描述】\n{{jd}}';
 
+  // 聊天页 AI 回复助手：由用户在设置中主动开启，仅读取当前对话，不会自动发送
+  const REPLY_STYLES = [
+    { value: 'warm', label: '真诚自然', hint: '像真人聊天，温和有分寸' },
+    { value: 'pro', label: '专业干练', hint: '突出经验与解决问题的能力' },
+    { value: 'concise', label: '简短高效', hint: '一句话回应，快速推进约面' },
+    { value: 'eager', label: '积极争取', hint: '表达强意向，主动提出沟通时间' }
+  ];
+
+  const DEFAULT_REPLY_PROMPT =
+    '你是求职者的聊天助理。请阅读下面的 BOSS 直聘聊天记录，以求职者本人的口吻，写出 3 条可以直接发送的回复建议。\n' +
+    '要求：\n1. 每条 30~90 字，先回应招聘方最后一条消息，再补充一个与岗位相关的亮点或一个具体问题。\n' +
+    '2. 语气真诚自然，不油腻、不堆砌形容词，不使用「尊敬的」等模板化称呼。\n' +
+    '3. 不编造简历中没有的经历；薪资、到岗时间等不确定信息要留有余地。\n' +
+    '4. 严格只返回 JSON 字符串数组，例如 ["...","...","..."]，不要解释。\n\n' +
+    '【回复风格】{{style}}\n【补充要求】{{extra}}\n' +
+    '【候选人简历】\n{{resume}}\n\n' +
+    '【岗位】{{jobName}} | {{company}}\n' +
+    '【聊天记录】\n{{chat}}';
+
   const DEFAULT_PROFILE_SETTINGS = {
     // 搜索与活跃度
     keyword: '',
@@ -141,7 +160,12 @@
     aiGreetingEnabled: false,
     resumeText: '',
     aiGreetingPrompt: DEFAULT_GREETING_PROMPT,
-    aiMatchPrompt: DEFAULT_MATCH_PROMPT
+    aiMatchPrompt: DEFAULT_MATCH_PROMPT,
+    // 聊天页 AI 回复助手（默认关闭，需用户主动开启）
+    aiReplyEnabled: false,
+    aiReplyStyle: 'warm',
+    aiReplyExtraPrompt: '',
+    aiReplyPrompt: DEFAULT_REPLY_PROMPT
   };
 
   function createProfile(name, overrides) {
@@ -344,7 +368,11 @@
       aiGreetingEnabled: Boolean(src.aiGreetingEnabled),
       resumeText: String(src.resumeText || ''),
       aiGreetingPrompt: String(src.aiGreetingPrompt || DEFAULT_GREETING_PROMPT),
-      aiMatchPrompt: String(src.aiMatchPrompt || DEFAULT_MATCH_PROMPT)
+      aiMatchPrompt: String(src.aiMatchPrompt || DEFAULT_MATCH_PROMPT),
+      aiReplyEnabled: Boolean(src.aiReplyEnabled),
+      aiReplyStyle: REPLY_STYLES.some((x) => x.value === src.aiReplyStyle) ? src.aiReplyStyle : 'warm',
+      aiReplyExtraPrompt: String(src.aiReplyExtraPrompt || '').slice(0, 300),
+      aiReplyPrompt: String(src.aiReplyPrompt || DEFAULT_REPLY_PROMPT).slice(0, 4000)
     };
   }
 
@@ -418,6 +446,72 @@
       .trim();
   }
 
+  /**
+   * 解析聊天回复助手的 AI 输出，兼容 JSON 数组、对象包裹与编号列表。
+   * 返回去重后的 1~limit 条候选回复。
+   */
+  function parseAiReplies(raw, limit = 3) {
+    const max = Math.max(1, Math.min(5, Number(limit) || 3));
+    const text = String(raw || '')
+      .replace(/<think>[\s\S]*?<\/think>/gi, '')
+      .replace(/```(?:json|text|javascript)?/gi, '')
+      .replace(/```/g, '')
+      .trim();
+    if (!text) return [];
+
+    const clean = (value) => String(value || '')
+      .replace(/^\s*[（(]\s*(?:回复|建议)?\s*[1-9一二三四五六]\s*[)）]\s*/, '')
+      .replace(/^\s*(?:回复|建议|选项|方案)\s*[1-9一二三四五六]?\s*[.、:：\-]\s*/, '')
+      .replace(/^\s*[1-9一二三四五六]\s*[.、:：)）\-]\s*/, '')
+      .replace(/^\s*[-*•]\s*/, '')
+      .replace(/^["'“「『]+|["'”」』]+$/g, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 220);
+
+    const out = [];
+    const push = (value) => {
+      const v = clean(value);
+      if (v.length < 2 || out.some((x) => x === v)) return;
+      out.push(v);
+    };
+
+    const arrayStart = text.indexOf('[');
+    const arrayEnd = text.lastIndexOf(']');
+    if (arrayStart >= 0 && arrayEnd > arrayStart) {
+      try {
+        const arr = JSON.parse(text.slice(arrayStart, arrayEnd + 1));
+        if (Array.isArray(arr)) {
+          arr.forEach((item) => push(typeof item === 'string'
+            ? item
+            : (item && (item.text || item.reply || item.content)) || ''));
+        }
+      } catch (e) { /* 继续尝试其他格式 */ }
+    }
+
+    if (!out.length) {
+      const objStart = text.indexOf('{');
+      const objEnd = text.lastIndexOf('}');
+      if (objStart >= 0 && objEnd > objStart) {
+        try {
+          const obj = JSON.parse(text.slice(objStart, objEnd + 1));
+          const arr = obj && (obj.replies || obj.suggestions || obj.items || obj.list);
+          if (Array.isArray(arr)) {
+            arr.forEach((item) => push(typeof item === 'string'
+              ? item
+              : (item && (item.text || item.reply || item.content)) || ''));
+          }
+        } catch (e) { /* 继续尝试其他格式 */ }
+      }
+    }
+
+    if (!out.length) {
+      text.split(/\r?\n/).map(clean).filter((s) => s.length >= 4).forEach(push);
+    }
+    if (!out.length) push(text.replace(/[\[\]{}]/g, ''));
+    return out.slice(0, max);
+  }
+
   const ICON_PATHS = {
     pin: '<path d="M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.8"/>',
     chevronDown: '<path d="m6 9 6 6 6-6"/>',
@@ -449,6 +543,7 @@
     filter: '<polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/>',
     cpu: '<rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><line x1="9" y1="1" x2="9" y2="4"/><line x1="15" y1="1" x2="15" y2="4"/><line x1="9" y1="20" x2="9" y2="23"/><line x1="15" y1="20" x2="15" y2="23"/><line x1="20" y1="9" x2="23" y2="9"/><line x1="20" y1="14" x2="23" y2="14"/><line x1="1" y1="9" x2="4" y2="9"/><line x1="1" y1="14" x2="4" y2="14"/>',
     copy: '<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
+    message: '<path d="M21 15a4 4 0 0 1-4 4H8l-5 3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4z"/><path d="M8 9h8"/><path d="M8 13h5"/>',
     undo: '<polyline points="9 14 4 9 9 4"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/>',
     zap: '<polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>',
     user: '<path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>',
@@ -598,9 +693,10 @@
     ACTIVE_LEVELS, UNKNOWN_RANK, parseActiveRank, rankLabel,
     CITIES, DEGREES, SCALES, EXPERIENCES, OUTSOURCE_COMPANIES,
     AI_PRESETS, DEFAULT_GREETING_PROMPT, DEFAULT_MATCH_PROMPT,
+    REPLY_STYLES, DEFAULT_REPLY_PROMPT,
     DEFAULT_SETTINGS: DEFAULT_PROFILE_SETTINGS, DEFAULT_PROFILE_SETTINGS,
     createProfile, normalizeStore, sanitizeSettings, summarizeActiveRules, todayKey,
-    splitWords, parseSalary, isNonMonthlySalary, renderTemplate, parseAiMatchResponse, cleanGreetingText,
+    splitWords, parseSalary, isNonMonthlySalary, renderTemplate, parseAiMatchResponse, cleanGreetingText, parseAiReplies,
     escapeHtml, escapeRegex, sanitizeFilename, getExtVersion, pruneCache, pruneAppliedMap,
     icon, compareSemver, RULE_KEYS, extractRuleSettings, exportRulesPayload, parseImportedRules,
     extAlive, onExtInvalidated, storageGet, storageSet, storageRemove

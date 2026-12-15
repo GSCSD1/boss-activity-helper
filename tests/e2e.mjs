@@ -427,13 +427,14 @@ try {
     window.scrollTo(0, 900);
     window.dispatchEvent(new Event('scroll'));
   });
+  // 紧凑工作台随 v0.3 界面重做长高到约 226px（顶栏 58 + 命令区 46 + 记分板），上限放宽到 240px。
   await page.waitForFunction(() => {
     const el = document.getElementById('zdtd-panel');
-    return el && el.classList.contains('zd-stuck') && el.getBoundingClientRect().height < 220;
+    return el && el.classList.contains('zd-stuck') && el.getBoundingClientRect().height < 240;
   }, null, { timeout: 5000 });
   const stuckBox = await page.locator('#zdtd-panel').boundingBox();
   const stuckPos = await page.locator('#zdtd-panel').evaluate((el) => getComputedStyle(el).position);
-  check(stuckPos === 'fixed' && !!stuckBox && stuckBox.y >= 96 && stuckBox.y <= 116 && stuckBox.height < 220,
+  check(stuckPos === 'fixed' && !!stuckBox && stuckBox.y >= 96 && stuckBox.y <= 116 && stuckBox.height < 240,
     `向下滚动时工作台自动避让 BOSS 固定顶栏吸顶可见 (pos=${stuckPos}, y=${stuckBox && Math.round(stuckBox.y)}, h=${stuckBox && Math.round(stuckBox.height)})`);
   await page.screenshot({ path: `${SCRATCH}/v3-stuck.png` });
   await page.evaluate(() => {

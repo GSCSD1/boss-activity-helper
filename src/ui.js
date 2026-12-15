@@ -2,7 +2,8 @@
 (function (global) {
   const {
     ACTIVE_LEVELS, CITIES, DEGREES, SCALES, EXPERIENCES, OUTSOURCE_COMPANIES,
-    AI_PRESETS, DEFAULT_GREETING_PROMPT, DEFAULT_MATCH_PROMPT, DEFAULT_PROFILE_SETTINGS,
+    AI_PRESETS, DEFAULT_GREETING_PROMPT, DEFAULT_MATCH_PROMPT, DEFAULT_REPLY_PROMPT,
+    REPLY_STYLES, DEFAULT_PROFILE_SETTINGS,
     splitWords, escapeHtml, getExtVersion, icon, extAlive, storageSet
   } = global.ZD;
   const { validatePatterns } = global.ZDFilters;
@@ -63,6 +64,7 @@
       </label>
       <textarea rows="1" class="${cls}" id="zdtd-${cls}" placeholder="${placeholder}" spellcheck="false"></textarea>
       <button class="zd-word-clear" type="button" aria-label="清空${label}" title="清空${label}">${icon('close', 13)}</button>
+      <div class="zd-word-preview" data-preview-for=".${cls}" aria-hidden="true"></div>
     </div>`;
   }
 
@@ -186,6 +188,7 @@
           </div>
 
           <div class="zd-tabs" role="tablist" aria-label="工作台导航">
+            <span class="zd-tab-ink" aria-hidden="true"></span>
             <button type="button" class="zd-tab active" role="tab" aria-selected="true" data-tab="dashboard">${icon('dashboard', 16)}<span>工作台</span></button>
             <button type="button" class="zd-tab" role="tab" aria-selected="false" data-tab="filters">${icon('sliders', 16)}<span>筛选规则</span></button>
             <button type="button" class="zd-tab" role="tab" aria-selected="false" data-tab="ai">${icon('sparkles', 16)}<span>投递与 AI</span><i class="zd-tab-dot zd-ai-dot" style="display:none" title="AI 能力已启用"></i></button>
@@ -500,6 +503,19 @@
 
         <!-- TAB 3: 投递 & AI（横向双栏卡片布局） -->
         <div class="zd-pane" role="tabpanel" data-pane="ai">
+          <div class="zd-ai-hero">
+            <div class="zd-ai-hero-main">
+              <span class="zd-ai-hero-badge">${icon('sparkles', 12)}AI 工作流</span>
+              <h3>让模型替你读懂岗位，也替你想好开场白</h3>
+              <p>连接任意 OpenAI 兼容接口，密钥只保存在这台设备上。</p>
+            </div>
+            <ol class="zd-ai-steps" aria-hidden="true">
+              <li><i>1</i><span>读简历</span></li>
+              <li><i>2</i><span>比岗位</span></li>
+              <li><i>3</i><span>写开场</span></li>
+              <li><i>4</i><span>回消息</span></li>
+            </ol>
+          </div>
           <div class="zd-bento-grid2">
             <div class="zd-col-stack">
               <div class="zd-group">
@@ -571,7 +587,7 @@
 
             <div class="zd-group" style="display:flex;flex-direction:column">
               <div class="zd-group-hd">
-                <span class="zd-group-ico">${icon('sparkles', 15)}</span>
+                <span class="zd-group-ico zd-ico-ai">${icon('sparkles', 15)}</span>
                 <div>
                   <div class="zd-group-title">AI 匹配与招呼语</div>
                   <div class="zd-group-sub">结合简历和职位描述评估匹配度、生成开场白</div>
@@ -610,6 +626,45 @@
                 </label>
                 <button type="button" class="zd-btn zd-p-reset">恢复默认提示词</button>
               </details>
+            </div>
+          </div>
+
+          <div class="zd-group zd-reply-group">
+            <div class="zd-group-hd zd-group-hd-split">
+              <div class="zd-group-hd-l">
+                <span class="zd-group-ico zd-ico-ai">${icon('message', 15)}</span>
+                <div>
+                  <div class="zd-group-title">聊天回复助手<em class="zd-new-badge">NEW</em></div>
+                  <div class="zd-group-sub">在 BOSS 聊天页读取当前会话，生成可直接发送的回复建议</div>
+                </div>
+              </div>
+              <span class="zd-reply-state">未开启</span>
+            </div>
+            <div class="zd-reply-body">
+              <div>
+                <label class="zd-switch-row zd-reply-toggle">
+                  <span>在聊天页显示 AI 回复建议<small>只读取当前会话，生成后由你确认发送，绝不自动发出</small></span>
+                  <span class="zd-switch"><input type="checkbox" class="zd-ai-reply" /><span class="zd-slider"></span></span>
+                </label>
+                <div class="zd-reply-styles" role="radiogroup" aria-label="AI 回复风格">
+                  ${REPLY_STYLES.map((s, i) => `<label class="zd-reply-style">
+                    <input type="radio" name="zd_reply_style" value="${s.value}"${i === 0 ? ' checked' : ''} />
+                    <span><b>${s.label}</b><i>${s.hint}</i></span>
+                  </label>`).join('')}
+                </div>
+              </div>
+              <div>
+                <label class="zd-fld">
+                  <span class="zd-fld-hd"><span>补充要求（可选）</span><span class="zd-char-cnt zd-reply-extra-cnt">0 字</span></span>
+                  <textarea class="zd-ai-reply-extra" rows="2" placeholder="例如：强调可远程协作，先别主动聊薪资"></textarea>
+                </label>
+                <details class="zd-mini-details zd-reply-prompt">
+                  <summary>编辑回复提示词模板</summary>
+                  <div class="zd-hint">可用变量 {{resume}} {{jobName}} {{company}} {{chat}} {{style}} {{extra}}</div>
+                  <label class="zd-fld"><textarea class="zd-ai-reply-prompt" rows="5"></textarea></label>
+                  <button type="button" class="zd-btn zd-reply-reset">${icon('reset', 12)}<span>恢复默认</span></button>
+                </details>
+              </div>
             </div>
           </div>
         </div>
@@ -817,7 +872,10 @@
       panel.classList.toggle('zd-collapsed', isCollapsed);
       slot.hidden = isCollapsed;
       pill.classList.toggle('zd-show', isCollapsed);
-      if (!isCollapsed) scheduleStickySync();
+      if (!isCollapsed) {
+        scheduleStickySync();
+        requestAnimationFrame(paintTabInk);
+      }
       if (persist) storageSet({ zdtd_ui_collapsed: isCollapsed });
     }
     $('.zd-min').onclick = () => setCollapsed(true, true);
@@ -852,6 +910,13 @@
 
     // -------------------------------------------------------- Tab 切换与日志过滤
     const tabs = $$('.zd-tab');
+    const tabInk = $('.zd-tab-ink');
+    function paintTabInk() {
+      const active = tabs.find((b) => b.classList.contains('active'));
+      if (!tabInk || !active || !active.offsetWidth) return;
+      tabInk.style.width = active.offsetWidth + 'px';
+      tabInk.style.transform = `translateX(${active.offsetLeft}px)`;
+    }
     function switchTab(name) {
       if (name !== activeTab) releasePanel();
       activeTab = name;
@@ -862,6 +927,7 @@
         b.tabIndex = on ? 0 : -1;
       });
       $$('.zd-pane').forEach((p) => p.classList.toggle('active', p.dataset.pane === name));
+      paintTabInk();
       revealPanel();
     }
     tabs.forEach((b, index) => {
@@ -882,6 +948,13 @@
         tab.focus({ preventScroll: true });
       };
     });
+
+    paintTabInk();
+    requestAnimationFrame(paintTabInk);
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(paintTabInk).catch(() => {});
+    const tabObserver = new ResizeObserver(paintTabInk);
+    tabObserver.observe($('.zd-tabs'));
+    window.addEventListener('resize', paintTabInk, { passive: true });
 
     $$('.zd-lf').forEach((b) => {
       b.onclick = () => {
@@ -919,10 +992,20 @@
     }
 
     function updateWordCount(sel) {
-      const count = splitWords($(sel).value).length;
+      const words = splitWords($(sel).value);
       const badge = $(`.zd-fld-meta[data-meta-for="${sel}"]`);
-      badge.textContent = count ? `${count} 项` : '';
-      badge.classList.toggle('has-val', count > 0);
+      badge.textContent = words.length ? `${words.length} 项` : '';
+      badge.classList.toggle('has-val', words.length > 0);
+      // 词条即时预览：把已解析的多个词变成小胶囊，替代“看不出来填了几个词”的旧体验。
+      const preview = $(`.zd-word-preview[data-preview-for="${sel}"]`);
+      if (preview) {
+        const shown = words.slice(0, 8);
+        const more = words.length - shown.length;
+        preview.innerHTML = shown.map((word) => {
+          const text = word.length > 18 ? word.slice(0, 18) + '…' : word;
+          return `<span class="zd-word-chip">${esc(text)}</span>`;
+        }).join('') + (more > 0 ? `<span class="zd-word-chip is-more">+${more}</span>` : '');
+      }
     }
 
     function refreshFieldMeta() {
@@ -958,8 +1041,18 @@
       }
       const aiScoreRow = $('.zd-score-row');
       if (aiScoreRow) aiScoreRow.classList.toggle('is-dim', !$('.zd-ai-match').checked);
+      const replyOn = !!$('.zd-ai-reply')?.checked;
+      const replyState = $('.zd-reply-state');
+      if (replyState) {
+        replyState.textContent = replyOn ? '已开启' : '未开启';
+        replyState.classList.toggle('is-on', replyOn);
+      }
+      if ($('.zd-reply-extra-cnt')) {
+        const extraLen = ($('.zd-ai-reply-extra').value || '').trim().length;
+        $('.zd-reply-extra-cnt').textContent = `${extraLen} 字`;
+      }
       const aiDot = $('.zd-ai-dot');
-      if (aiDot) aiDot.style.display = ($('.zd-ai-match').checked || $('.zd-ai-greet').checked) ? 'inline-block' : 'none';
+      if (aiDot) aiDot.style.display = ($('.zd-ai-match').checked || $('.zd-ai-greet').checked || replyOn) ? 'inline-block' : 'none';
       updateAiStatePill();
     }
 
@@ -1098,9 +1191,10 @@
       });
       input.nextElementSibling.onclick = () => clearInput(input);
     });
-    ['.zd-sal-min', '.zd-sal-max', '.zd-fallback-greet', '.zd-resume'].forEach((sel) => {
+    ['.zd-sal-min', '.zd-sal-max', '.zd-fallback-greet', '.zd-resume', '.zd-ai-reply-extra'].forEach((sel) => {
       $(sel).addEventListener('input', refreshFieldMeta);
     });
+    $('.zd-ai-reply').addEventListener('change', refreshFieldMeta);
     ['.zd-ai-url', '.zd-ai-key', '.zd-ai-model'].forEach((sel) => {
       $(sel).addEventListener('input', () => {
         aiConnectedOk = false;
@@ -1166,6 +1260,11 @@
       $('.zd-p-match').value = DEFAULT_MATCH_PROMPT;
       callbacks.onSettingsChange();
       showToast('已恢复默认 AI 提示词模板', { tone: 'info' });
+    };
+    $('.zd-reply-reset').onclick = () => {
+      $('.zd-ai-reply-prompt').value = DEFAULT_REPLY_PROMPT;
+      callbacks.onSettingsChange();
+      showToast('已恢复默认回复提示词', { tone: 'info' });
     };
 
     // 点击规则摘要胶囊，直接跳转到对应配置页
@@ -1266,6 +1365,12 @@
       $('.zd-resume').value = s.resumeText || '';
       $('.zd-p-greet').value = s.aiGreetingPrompt || DEFAULT_GREETING_PROMPT;
       $('.zd-p-match').value = s.aiMatchPrompt || DEFAULT_MATCH_PROMPT;
+      $('.zd-ai-reply').checked = !!s.aiReplyEnabled;
+      const replyStyle = REPLY_STYLES.some((x) => x.value === s.aiReplyStyle) ? s.aiReplyStyle : 'warm';
+      const replyRadio = panel.querySelector(`input[name="zd_reply_style"][value="${replyStyle}"]`);
+      if (replyRadio) replyRadio.checked = true;
+      $('.zd-ai-reply-extra').value = s.aiReplyExtraPrompt || '';
+      $('.zd-ai-reply-prompt').value = s.aiReplyPrompt || DEFAULT_REPLY_PROMPT;
 
       refreshFieldMeta();
     }
@@ -1328,7 +1433,11 @@
         aiGreetingEnabled: $('.zd-ai-greet').checked,
         resumeText: $('.zd-resume').value,
         aiGreetingPrompt: $('.zd-p-greet').value || DEFAULT_GREETING_PROMPT,
-        aiMatchPrompt: $('.zd-p-match').value || DEFAULT_MATCH_PROMPT
+        aiMatchPrompt: $('.zd-p-match').value || DEFAULT_MATCH_PROMPT,
+        aiReplyEnabled: $('.zd-ai-reply').checked,
+        aiReplyStyle: panel.querySelector('input[name="zd_reply_style"]:checked')?.value || 'warm',
+        aiReplyExtraPrompt: $('.zd-ai-reply-extra').value,
+        aiReplyPrompt: $('.zd-ai-reply-prompt').value || DEFAULT_REPLY_PROMPT
       };
       updateMatchHint(next.matchMode);
       updateModeUI(next.workMode);
@@ -1925,8 +2034,10 @@
         cancelAnimationFrame(stickyRaf);
         sizeObserver.disconnect();
         headerObserver.disconnect();
+        tabObserver.disconnect();
         document.removeEventListener('scroll', scheduleStickySync, true);
         window.removeEventListener('resize', scheduleStickySync);
+        window.removeEventListener('resize', paintTabInk);
         if (drawer.open) drawer.close();
         if (profileDialog.open) profileDialog.close();
         slot.remove();
