@@ -71,38 +71,49 @@ async function checkGithubUpdate({ force = false } = {}) {
       notes = String(rel.data.body || '').replace(/\r/g, '').trim().slice(0, 240);
       source = 'release';
     }
-  } catch (e) { /* 回退到 main 分支 manifest.json */ }
+  } catch (e) { /* 继续对比 main 分支 manifest.json */ }
 
-  if (!remoteVersion) {
-    try {
-      const apiManifest = await fetchJsonWithTimeout(
-        `https://api.github.com/repos/${GITHUB_REPO}/contents/manifest.json?ref=${GITHUB_BRANCH}`,
-        { Accept: 'application/vnd.github.raw+json' },
-        8000
-      );
-      if (apiManifest.ok && apiManifest.data && apiManifest.data.version) {
-        remoteVersion = String(apiManifest.data.version).replace(/^v/i, '').trim();
-        source = 'main-api';
-      }
-    } catch (e) { /* 回退到 raw.githubusercontent.com */ }
-  }
+  // 同时检查 main 分支 manifest.json，避免忘记发 Release 时被旧 Release tag 卡住版本号
+  let branchVersion = '';
+  let branchSource = '';
+  try {
+    const apiManifest = await fetchJsonWithTimeout(
+      `https://api.github.com/repos/${GITHUB_REPO}/contents/manifest.json?ref=${GITHUB_BRANCH}`,
+      { Accept: 'application/vnd.github.raw+json' },
+      8000
+    );
+    if (apiManifest.ok && apiManifest.data && apiManifest.data.version) {
+      branchVersion = String(apiManifest.data.version).replace(/^v/i, '').trim();
+      branchSource = 'main-api';
+    }
+  } catch (e) { /* 回退到 raw.githubusercontent.com */ }
 
-  if (!remoteVersion) {
-    let raw;
+  if (!branchVersion) {
     try {
-      raw = await fetchJsonWithTimeout(
+      const raw = await fetchJsonWithTimeout(
         `https://raw.githubusercontent.com/${GITHUB_REPO}/${GITHUB_BRANCH}/manifest.json?t=${Date.now()}`,
         {},
         8000
       );
+      if (raw.ok && raw.data && raw.data.version) {
+        branchVersion = String(raw.data.version).replace(/^v/i, '').trim();
+        branchSource = 'main';
+      } else if (!remoteVersion) {
+        throw new Error(`无法连接 GitHub 检查更新 (HTTP ${(raw && raw.status) || 'network'})`);
+      }
     } catch (e) {
-      throw new Error('无法连接 GitHub 检查更新（网络超时或受限）');
+      if (!remoteVersion) {
+        throw new Error(e && e.message ? e.message : '无法连接 GitHub 检查更新（网络超时或受限）');
+      }
     }
-    if (!raw.ok || !raw.data || !raw.data.version) {
-      throw new Error(`无法连接 GitHub 检查更新 (HTTP ${raw.status || 'network'})`);
-    }
-    remoteVersion = String(raw.data.version).replace(/^v/i, '').trim();
-    source = 'main';
+  }
+
+  if (branchVersion && (!remoteVersion || compareSemver(branchVersion, remoteVersion) > 0)) {
+    remoteVersion = branchVersion;
+    releaseUrl = `https://github.com/${GITHUB_REPO}`;
+    zipUrl = `https://github.com/${GITHUB_REPO}/archive/refs/heads/${GITHUB_BRANCH}.zip`;
+    notes = '';
+    source = branchSource;
   }
 
   const hasUpdate = compareSemver(remoteVersion, currentVersion) > 0;
