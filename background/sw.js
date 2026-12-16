@@ -71,7 +71,33 @@ async function checkGithubUpdate({ force = false } = {}) {
       notes = String(rel.data.body || '').replace(/\r/g, '').trim().slice(0, 240);
       source = 'release';
     }
-  } catch (e) { /* 继续对比 main 分支 manifest.json */ }
+  } catch (e) { /* 继续尝试网页重定向或 main 分支 manifest.json */ }
+
+  // 若 api.github.com 触发共享代理 IP 60次/小时限流 (403)，通过 github.com/releases/latest 302 重定向零配额即时获取最新 Release tag
+  if (!remoteVersion) {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 8000);
+      try {
+        const res = await fetch(`https://github.com/${GITHUB_REPO}/releases/latest`, {
+          method: 'HEAD',
+          cache: 'no-store',
+          redirect: 'follow',
+          signal: controller.signal
+        });
+        const m = String((res && res.url) || '').match(/\/releases\/tag\/([^/?#]+)/i);
+        if (m && m[1]) {
+          const rawTag = decodeURIComponent(m[1]).trim();
+          remoteVersion = rawTag.replace(/^v/i, '');
+          releaseUrl = `https://github.com/${GITHUB_REPO}/releases/tag/${rawTag}`;
+          zipUrl = `https://github.com/${GITHUB_REPO}/releases/download/${rawTag}/boss-activity-helper-${rawTag}.zip`;
+          source = 'release-web';
+        }
+      } finally {
+        clearTimeout(timer);
+      }
+    } catch (e) { /* 继续对比 main 分支 manifest.json */ }
+  }
 
   // 同时检查 main 分支 manifest.json，避免忘记发 Release 时被旧 Release tag 卡住版本号
   let branchVersion = '';
