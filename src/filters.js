@@ -150,11 +150,11 @@
       }
       const sal = parseSalary(job.salary);
       if (sal) {
-        if (s.minSalaryK > 0 && sal.max < s.minSalaryK) {
-          return { pass: false, category: '薪资不符', reason: `薪资上限(${sal.max}K)<${s.minSalaryK}K` };
+        if (s.minSalaryK > 0 && sal.min < s.minSalaryK) {
+          return { pass: false, category: '薪资不符', reason: `薪资下限(${sal.min}K)<${s.minSalaryK}K` };
         }
-        if (s.maxSalaryK > 0 && sal.min > s.maxSalaryK) {
-          return { pass: false, category: '薪资不符', reason: `薪资下限(${sal.min}K)>${s.maxSalaryK}K` };
+        if (s.maxSalaryK > 0 && sal.max > s.maxSalaryK) {
+          return { pass: false, category: '薪资不符', reason: `薪资上限(${sal.max}K)>${s.maxSalaryK}K` };
         }
       }
     }

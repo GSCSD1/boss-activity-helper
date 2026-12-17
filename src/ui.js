@@ -434,10 +434,10 @@
                 </div>
               </div>
               <div class="zd-salary-fields">
-                <label class="zd-fld"><span>薪资上限至少 (K)</span>
+                <label class="zd-fld"><span>薪资下限至少 (K)</span>
                   <input class="zd-sal-min" type="number" min="0" max="999" placeholder="不限" />
                 </label>
-                <label class="zd-fld"><span>薪资下限至多 (K)</span>
+                <label class="zd-fld"><span>薪资上限至多 (K)</span>
                   <input class="zd-sal-max" type="number" min="0" max="999" placeholder="不限" />
                 </label>
               </div>
