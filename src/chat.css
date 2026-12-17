@@ -8,22 +8,23 @@
 }
 
 .zdq-root {
-  --zdq-bg: #f8fafc;
-  --zdq-surface: #ffffff;
-  --zdq-paper: #f1f5f9;
-  --zdq-ink: #0f172a;
-  --zdq-ink-2: #475569;
-  --zdq-ink-3: #64748b;
-  --zdq-line: #e2e8f0;
-  --zdq-line-strong: #cbd5e1;
-  --zdq-jade: #2563eb;
-  --zdq-jade-deep: #1d4ed8;
-  --zdq-jade-soft: #eff6ff;
-  --zdq-jade-line: #bfdbfe;
-  --zdq-amber: #d97706;
-  --zdq-amber-soft: #fffbeb;
-  --zdq-amber-line: #fde68a;
-  --zdq-danger: #dc2626;
+  color-scheme: dark;
+  --zdq-bg: #0e090a;
+  --zdq-surface: #181012;
+  --zdq-paper: #221518;
+  --zdq-ink: #f8ecee;
+  --zdq-ink-2: #c9b2b7;
+  --zdq-ink-3: #8f747a;
+  --zdq-line: #3a1c22;
+  --zdq-line-strong: #5c2730;
+  --zdq-jade: #e11d48;
+  --zdq-jade-deep: #fb7185;
+  --zdq-jade-soft: #2b1118;
+  --zdq-jade-line: #7f1d28;
+  --zdq-amber: #f59e0b;
+  --zdq-amber-soft: #2a1d0d;
+  --zdq-amber-line: #784812;
+  --zdq-danger: #f87171;
   --zdq-ease: cubic-bezier(.22, 1, .36, 1);
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
     "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
