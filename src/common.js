@@ -562,17 +562,51 @@
   }
 
   /**
-   * 拟人化非均匀随机延迟：三角分布集中于中段，且在高延迟区间下偶发模拟「停下来细读 JD」的长停顿
+   * 拟人化非均匀随机延迟：
+   * - 三角分布集中于中段，即使 min === max（且 >= 600ms）也会自动叠加 ±15% 抖动避免固定节拍
+   * - 高延迟区间下偶发模拟「停下来细读 JD」(4.5~11s) 与极低概率「短暂离开/喝水」(14~28s) 长尾停顿
    */
-  function humanDelayMs(minMs, maxMs, { allowLongPause = false, loadFactor = 1 } = {}) {
+  function humanDelayMs(minMs, maxMs, { allowLongPause = false, loadFactor = 1, jitterOnEqual = true } = {}) {
     const lo = Math.max(0, Number(minMs) || 0);
     const hi = Math.max(lo, Number(maxMs) || lo);
     const tri = (Math.random() + Math.random()) / 2;
-    let delay = lo + tri * (hi - lo);
-    if (allowLongPause && hi >= 3000 && Math.random() < 0.14) {
-      delay += 4500 + Math.random() * 6500;
+    let delay;
+    if (hi === lo && lo >= 600 && jitterOnEqual) {
+      delay = lo * (0.85 + tri * 0.3);
+    } else {
+      delay = lo + tri * (hi - lo);
     }
-    return Math.round(delay * Math.max(1, Number(loadFactor) || 1));
+    if (allowLongPause && hi >= 3000) {
+      const r = Math.random();
+      if (r < 0.035) {
+        delay += 14000 + Math.random() * 14000;
+      } else if (r < 0.175) {
+        delay += 4500 + Math.random() * 6500;
+      }
+    }
+    return Math.max(0, Math.round(delay * Math.max(1, Number(loadFactor) || 1)));
+  }
+
+  /** 动态随机批次阈值：把固定每 N 次触发改成 [minRatio*N, maxRatio*N] 区间抽签 */
+  function nextRandomThreshold(base, { minRatio = 0.7, maxRatio = 1.3, min = 1 } = {}) {
+    const b = Math.round(Number(base) || 0);
+    if (b <= 0) return 0;
+    const lo = Math.max(min, Math.round(b * minRatio));
+    const hi = Math.max(lo, Math.round(b * maxRatio));
+    const tri = (Math.random() + Math.random()) / 2;
+    return Math.round(lo + tri * (hi - lo));
+  }
+
+  /** 随机冷却时长（毫秒）：在基准秒数上下浮动并附带毫秒级尾数，消除整秒周期特征 */
+  function jitterCooldownMs(baseSec, { minRatio = 0.7, maxRatio = 1.35, minSec = 3, maxSec = 180 } = {}) {
+    const b = Number(baseSec) || 0;
+    if (b <= 0) return 0;
+    const lo = Math.max(minSec, b * minRatio);
+    const hi = Math.min(maxSec, Math.max(lo, b * maxRatio));
+    const tri = (Math.random() + Math.random()) / 2;
+    const sec = lo + tri * (hi - lo);
+    const msTail = Math.floor(Math.random() * 950);
+    return Math.round(sec * 1000) + msTail;
   }
 
   function escapeRegex(s) {
@@ -1030,7 +1064,7 @@
     createProfile, normalizeStore, sanitizeSettings, summarizeActiveRules, todayKey,
     splitWords, parseSalary, isNonMonthlySalary, renderTemplate, parseAiMatchResponse, cleanGreetingText, parseAiReplies,
     escapeHtml, escapeRegex, sanitizeFilename, getExtVersion, pruneCache, pruneAppliedMap,
-    parseBossBlockUntil, humanDelayMs,
+    parseBossBlockUntil, humanDelayMs, nextRandomThreshold, jitterCooldownMs,
     icon, compareSemver, RULE_KEYS, extractRuleSettings, exportRulesPayload, parseImportedRules,
     extAlive, onExtInvalidated, storageGet, storageSet, storageRemove
   };

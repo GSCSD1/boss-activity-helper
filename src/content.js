@@ -8,7 +8,7 @@
     parseActiveRank, createProfile, normalizeStore, sanitizeSettings, summarizeActiveRules, todayKey,
     renderTemplate, parseAiMatchResponse, cleanGreetingText,
     escapeRegex, sanitizeFilename, pruneCache, pruneAppliedMap,
-    parseBossBlockUntil, humanDelayMs,
+    parseBossBlockUntil, humanDelayMs, nextRandomThreshold, jitterCooldownMs,
     extractRuleSettings, exportRulesPayload, parseImportedRules,
     extAlive, onExtInvalidated, storageGet, storageSet, storageRemove
   } = window.ZD;
@@ -1271,33 +1271,48 @@
     addLog('pass', '开始', `启动${settings.workMode === 'apply' ? '筛选+自动投递' : '筛选'}（活跃度≤${settings.maxActiveRank}，最多查 ${settings.maxJobs} 个）`);
 
     let netBurst = 0;
+    let nextBatchLimit = nextRandomThreshold(settings.batchSize, { minRatio: 0.7, maxRatio: 1.3, min: 3 });
     let applyBurst = 0;
+    let nextApplyRestAt = rand(5, 12); // 每 5~11 次随机触发深冷却，杜绝固定 8 次周期特征
     let deepCooldownStage = 0;
+    async function countdownWait(totalMs, labelFn) {
+      const wholeSec = Math.floor(totalMs / 1000);
+      const tailMs = totalMs % 1000;
+      for (let left = wholeSec; left > 0 && !stopFlag; left--) {
+        ui.setStatus(labelFn(left));
+        await waitOrStop(1000);
+      }
+      if (!stopFlag && tailMs > 0) await waitOrStop(tailMs);
+    }
     async function maybeCooldown() {
       const limit = Number(settings.batchSize) || 0;
       const baseSec = Number(settings.batchCooldownSec) || 0;
-      if (limit <= 0 || baseSec <= 0 || netBurst < limit) return;
+      if (limit <= 0 || baseSec <= 0) return;
+      if (!nextBatchLimit || nextBatchLimit > Math.max(limit * 2, 10)) {
+        nextBatchLimit = nextRandomThreshold(limit, { minRatio: 0.7, maxRatio: 1.3, min: 3 });
+      }
+      if (netBurst < nextBatchLimit) return;
+      const usedBurst = netBurst;
       netBurst = 0;
-      // 随本轮累计网络详情请求量阶梯加长冷却（>60 次 +50%，>120 次 +100%），显著降低 code=37 风控触发率
+      nextBatchLimit = nextRandomThreshold(limit, { minRatio: 0.7, maxRatio: 1.3, min: 3 });
+      // 随本轮累计网络详情请求量阶梯加长冷却（>60 次 +50%，>120 次 +100%），并叠加随机浮动与毫秒尾数
       let sec = baseSec;
       if (netCheckedCount >= 120) {
         sec = Math.min(90, Math.round(baseSec * 2));
         if (deepCooldownStage < 2) {
           deepCooldownStage = 2;
-          addLog('ai', '风控保护', `本轮已累计网络查详情 ${netCheckedCount} 次，自动加倍分段冷却至 ${sec}s 降低环境异常风险`);
+          addLog('ai', '风控保护', `本轮已累计网络查详情 ${netCheckedCount} 次，自动加倍分段冷却基准至 ~${sec}s 降低环境异常风险`);
         }
       } else if (netCheckedCount >= 60) {
         sec = Math.min(60, Math.round(baseSec * 1.5));
         if (deepCooldownStage < 1) {
           deepCooldownStage = 1;
-          addLog('ai', '风控保护', `本轮已累计网络查详情 ${netCheckedCount} 次，自动延长分段冷却至 ${sec}s`);
+          addLog('ai', '风控保护', `本轮已累计网络查详情 ${netCheckedCount} 次，自动延长分段冷却基准至 ~${sec}s`);
         }
       }
-      addLog('ai', '冷却', `已连续请求 ${limit} 次，暂停 ${sec} 秒降低风控风险`);
-      for (let left = sec; left > 0 && !stopFlag; left--) {
-        ui.setStatus(`防风控分段冷却中（${left}s 后继续，本轮网络请求 ${netCheckedCount} 次）…`);
-        await waitOrStop(1000);
-      }
+      const coolMs = jitterCooldownMs(sec, { minRatio: 0.7, maxRatio: 1.35, minSec: 3, maxSec: 120 });
+      addLog('ai', '冷却', `已连续请求 ${usedBurst} 次，随机暂停 ${(coolMs / 1000).toFixed(1)} 秒降低风控风险`);
+      await countdownWait(coolMs, (left) => `防风控随机冷却中（${left}s 后继续，本轮网络请求 ${netCheckedCount} 次）…`);
     }
 
     try {
@@ -1341,15 +1356,14 @@
           }
           await maybeCooldown();
           if (stopFlag) break;
-          // 连续自动投递每 8 次强制深冷却 45~85 秒（极速测试间隔 <2000ms 时跳过），模拟真人间歇沟通
-          if (res.applied && settings.applyDelayMin >= 2000 && applyBurst >= 8) {
+          // 连续自动投递每 5~11 次随机强制深冷却 45~90 秒（极速测试间隔 <2000ms 时跳过），模拟真人间歇沟通
+          if (res.applied && settings.applyDelayMin >= 2000 && applyBurst >= nextApplyRestAt) {
+            const usedApplies = applyBurst;
             applyBurst = 0;
-            const restSec = Math.round(45 + Math.random() * 40);
-            addLog('ai', '防封休息', `已连续自动投递 8 个，模拟休息 ${restSec} 秒降低风控风险`);
-            for (let left = restSec; left > 0 && !stopFlag; left--) {
-              ui.setStatus(`防封号拟人休息中（${left}s 后继续自动投递）…`);
-              await waitOrStop(1000);
-            }
+            nextApplyRestAt = rand(5, 12);
+            const restMs = Math.round((45 + Math.random() * 45) * 1000);
+            addLog('ai', '防封休息', `已连续自动投递 ${usedApplies} 个，随机拟人休息 ${(restMs / 1000).toFixed(1)} 秒降低风控风险`);
+            await countdownWait(restMs, (left) => `防封号随机休息中（${left}s 后继续自动投递）…`);
             if (stopFlag) break;
           }
           if (res.applied) {

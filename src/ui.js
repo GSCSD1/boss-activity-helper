@@ -2179,7 +2179,7 @@
         if (lockOps) lockOps.style.display = 'none';
       } else {
         if (statusEl) statusEl.textContent = `当前状态良好 · 今日已投 ${st.appliedToday}/${st.dailyLimit || 50} · 拟人节律生效中`;
-        if (detailEl) detailEl.textContent = `当前投递间隔 ${(st.applyDelayMin / 1000).toFixed(1)}~${(st.applyDelayMax / 1000).toFixed(1)}s，内置查后停顿、每 8 次深冷却 45~85 秒及异常自动熔断。`;
+        if (detailEl) detailEl.textContent = `当前投递间隔 ${(st.applyDelayMin / 1000).toFixed(1)}~${(st.applyDelayMax / 1000).toFixed(1)}s，内置查后随机停顿、每 5~11 次随机深冷却 45~90 秒及异常自动熔断。`;
         if (lockOps) lockOps.style.display = 'none';
       }
     }

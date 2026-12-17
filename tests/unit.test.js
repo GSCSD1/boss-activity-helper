@@ -384,4 +384,12 @@ test('parseBossBlockUntil 与 humanDelayMs 正确解析解封时间与拟人节�
   assert.strictEqual(ZD.parseBossBlockUntil('正常页面内容', now), 0);
   const d = ZD.humanDelayMs(6000, 14000, { allowLongPause: false, loadFactor: 1.5 });
   assert.ok(d >= 9000 && d <= 21000);
+  const eqSamples = new Set(Array.from({ length: 24 }, () => ZD.humanDelayMs(4000, 4000, { allowLongPause: false })));
+  assert.ok(eqSamples.size > 1, 'min === max 时也应产生随机抖动');
+  const thSamples = Array.from({ length: 30 }, () => ZD.nextRandomThreshold(15, { minRatio: 0.7, maxRatio: 1.3, min: 3 }));
+  assert.ok(thSamples.every((n) => n >= 10 && n <= 20));
+  assert.ok(new Set(thSamples).size > 1, '动态批次阈值应随抽签变化');
+  const cdSamples = Array.from({ length: 20 }, () => ZD.jitterCooldownMs(20, { minRatio: 0.7, maxRatio: 1.35, minSec: 3, maxSec: 120 }));
+  assert.ok(cdSamples.every((ms) => ms >= 14000 && ms <= 28000));
+  assert.ok(cdSamples.some((ms) => ms % 1000 !== 0), '随机冷却应包含毫秒级尾数');
 });
