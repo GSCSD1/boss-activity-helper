@@ -3,7 +3,7 @@ try { importScripts('../src/common.js'); } catch (e) { /* standalone test fallba
 
 const GITHUB_REPO = 'GSCSD1/boss-activity-helper';
 const GITHUB_BRANCH = 'main';
-const UPDATE_CACHE_TTL = 6 * 60 * 60 * 1000;
+const UPDATE_CACHE_TTL = 10 * 60 * 1000;
 const GREETING_TTL = 2 * 60 * 1000;
 const GREETINGS_KEY = 'zdtd_pending_greetings';
 
@@ -163,10 +163,11 @@ async function checkGithubUpdate({ force = false } = {}) {
 }
 
 chrome.runtime.onInstalled.addListener(() => {
-  checkGithubUpdate({ force: false }).catch(() => {});
+  // 安装、升级或在扩展页点击刷新时强制拉取一次最新版本号，避免命中旧缓存
+  checkGithubUpdate({ force: true }).catch(() => {});
 });
 chrome.runtime.onStartup.addListener(() => {
-  checkGithubUpdate({ force: false }).catch(() => {});
+  checkGithubUpdate({ force: true }).catch(() => {});
 });
 
 function normalizeChatUrl(baseUrl) {

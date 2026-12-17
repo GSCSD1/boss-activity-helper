@@ -8,6 +8,7 @@
     parseActiveRank, createProfile, normalizeStore, sanitizeSettings, summarizeActiveRules, todayKey,
     renderTemplate, parseAiMatchResponse, cleanGreetingText,
     escapeRegex, sanitizeFilename, pruneCache, pruneAppliedMap,
+    parseBossBlockUntil, humanDelayMs,
     extractRuleSettings, exportRulesPayload, parseImportedRules,
     extAlive, onExtInvalidated, storageGet, storageSet, storageRemove
   } = window.ZD;
@@ -22,6 +23,7 @@
   const DAILY_KEY = 'zdtd_daily_apply';
   const ACCOUNTS_KEY = 'zdtd_accounts_state';
   const LAST_ACC_KEY = 'zdtd_last_account';
+  const RISK_LOCK_KEY = 'zdtd_risk_lock';
   const CACHE_TTL = 4 * 60 * 60 * 1000;
   const UNKNOWN_TTL = 30 * 60 * 1000;
 
@@ -33,6 +35,9 @@
   let cache = {};
   let accountKey = 'default';
   let accountName = '';
+  let riskLockUntil = 0;
+  let riskLockReason = '';
+  let highLoadWarned = false;
   let appliedMap = {};        // { [jobId]: timestamp } (按当前登录 BOSS 账号独立隔离)
   let dailyApply = { date: todayKey(), count: 0 };
 
@@ -224,8 +229,12 @@
     accountName = det.name;
     const r = await storageGet([
       'zdtd_profiles', 'zdtd_active_profile', 'zdtd_settings',
-      CACHE_KEY, APPLIED_KEY, DAILY_KEY, ACCOUNTS_KEY, 'zdtd_ui_collapsed'
+      CACHE_KEY, APPLIED_KEY, DAILY_KEY, ACCOUNTS_KEY, 'zdtd_ui_collapsed', RISK_LOCK_KEY
     ]);
+    if (r[RISK_LOCK_KEY] && Number(r[RISK_LOCK_KEY].until) > Date.now()) {
+      riskLockUntil = Number(r[RISK_LOCK_KEY].until);
+      riskLockReason = String(r[RISK_LOCK_KEY].reason || '');
+    }
     const norm = normalizeStore(r);
     profiles = norm.profiles;
     activeProfileId = norm.activeProfileId;
@@ -521,8 +530,12 @@
     if (res.status === 403 || res.status === 429 || /security-check|verify/.test(res.url)) {
       throw new SecurityError(`HTTP ${res.status} / 跳转验证页`);
     }
-    if (/安全验证|访问行为异常|verify-slider|security-check/.test(res.text.slice(0, 4000))) {
-      throw new SecurityError('返回安全验证页面');
+    const headText = res.text.slice(0, 4000);
+    if (/安全验证|访问行为异常|访问受限|暂时无法访问|限制访问|异常行为|verify-slider|security-check/.test(headText)) {
+      const unlockTs = parseBossBlockUntil(headText);
+      const err = new SecurityError('返回安全验证或访问受限页面');
+      err.unlockUntil = unlockTs;
+      throw err;
     }
     let json;
     try {
@@ -1062,9 +1075,13 @@
     if (job.company) runCtx.seenCompanies.add(job.company.toLowerCase());
     addLog('pass', job.activeText, `${job.name} @ ${job.company} (${job.salary || ''})`);
 
-    // 阶段 4：自动投递模式
+    // 阶段 4：自动投递模式（若本条刚发起过网络详情请求且非极速测试态，先自然停顿 1.8~3.6s 模拟阅读 JD）
     let applied = false;
     if (settings.workMode === 'apply' && !stopFlag) {
+      if (reqCount > 0 && settings.applyDelayMin >= 2000) {
+        await waitOrStop(humanDelayMs(1800, 3600));
+        if (stopFlag) return { requested: !d.cached, reqCount, applied: false };
+      }
       ui.setStatus(`自动打招呼：${job.name || ''}…`);
       const ar = await applyToJob(job, true);
       if (ar.limitReached) {
@@ -1176,8 +1193,61 @@
     return false;
   }
 
+  function syncSafetyUI(extra) {
+    if (!ui || typeof ui.renderSafetyState !== 'function') return;
+    ensureTodayCounter();
+    ui.renderSafetyState({
+      lockUntil: riskLockUntil > Date.now() ? riskLockUntil : 0,
+      reason: riskLockReason,
+      appliedToday: dailyApply.count,
+      dailyLimit: settings.dailyApplyLimit,
+      applyDelayMin: settings.applyDelayMin,
+      applyDelayMax: settings.applyDelayMax,
+      ...(extra || {})
+    });
+  }
+
+  function detectLivePageBlock() {
+    try {
+      const txt = String(document.body?.innerText || '').slice(0, 1200);
+      if (/访问受限[\s\S]{0,120}(?:异常行为|限制访问|暂时无法访问)/.test(txt)) {
+        const ts = parseBossBlockUntil(txt) || (Date.now() + 15 * 60 * 1000);
+        return { blocked: true, until: ts, reason: '当前页面已触发 BOSS「访问受限」临时保护，请在解封时间后再继续操作，期间切勿频繁刷新。' };
+      }
+    } catch (e) { /* ignore */ }
+    return { blocked: false, until: 0, reason: '' };
+  }
+
+  async function setRiskLock(untilTs, reason, persist) {
+    riskLockUntil = Number(untilTs) || 0;
+    riskLockReason = String(reason || '');
+    if (persist && riskLockUntil > Date.now()) {
+      await storageSet({ [RISK_LOCK_KEY]: { until: riskLockUntil, reason: riskLockReason } });
+    }
+    syncSafetyUI({ level: riskLockUntil > Date.now() ? 'danger' : 'ok' });
+  }
+
+  async function clearRiskLock() {
+    riskLockUntil = 0;
+    riskLockReason = '';
+    await storageRemove([RISK_LOCK_KEY]);
+    syncSafetyUI({ level: 'ok', lockUntil: 0, reason: '' });
+  }
+
   async function run() {
     if (running) return;
+    const liveBlock = detectLivePageBlock();
+    if (liveBlock.blocked) {
+      await setRiskLock(liveBlock.until, liveBlock.reason, true);
+      ui.setStatus(liveBlock.reason, true);
+      ui.openSafetyDialog({ level: 'danger', lockUntil: liveBlock.until, reason: liveBlock.reason });
+      return;
+    }
+    if (riskLockUntil > Date.now()) {
+      ui.openSafetyDialog({ level: 'danger', lockUntil: riskLockUntil, reason: riskLockReason });
+      ui.setStatus('风控冷却锁定中，请查看防风控弹窗并等待解封后再试', true);
+      return;
+    }
     running = true;
     hasScreenedCurrentSearch = true;
     stopFlag = false;
@@ -1197,6 +1267,7 @@
     addLog('pass', '开始', `启动${settings.workMode === 'apply' ? '筛选+自动投递' : '筛选'}（活跃度≤${settings.maxActiveRank}，最多查 ${settings.maxJobs} 个）`);
 
     let netBurst = 0;
+    let applyBurst = 0;
     let deepCooldownStage = 0;
     async function maybeCooldown() {
       const limit = Number(settings.batchSize) || 0;
@@ -1260,13 +1331,38 @@
           refreshAllViews();
           if (stopFlag) break;
           if (res.reqCount > 0) netBurst += res.reqCount;
-          if (res.applied) netBurst++;
+          if (res.applied) {
+            netBurst++;
+            applyBurst++;
+          }
           await maybeCooldown();
           if (stopFlag) break;
+          // 连续自动投递每 8 次强制深冷却 45~85 秒（极速测试间隔 <2000ms 时跳过），模拟真人间歇沟通
+          if (res.applied && settings.applyDelayMin >= 2000 && applyBurst >= 8) {
+            applyBurst = 0;
+            const restSec = Math.round(45 + Math.random() * 40);
+            addLog('ai', '防封休息', `已连续自动投递 8 个，模拟休息 ${restSec} 秒降低风控风险`);
+            for (let left = restSec; left > 0 && !stopFlag; left--) {
+              ui.setStatus(`防封号拟人休息中（${left}s 后继续自动投递）…`);
+              await waitOrStop(1000);
+            }
+            if (stopFlag) break;
+          }
           if (res.applied) {
-            await waitOrStop(rand(settings.applyDelayMin, settings.applyDelayMax));
+            ensureTodayCounter();
+            const loadFactor = dailyApply.count >= 100 ? 1.8 : (dailyApply.count >= 60 ? 1.45 : 1);
+            if (loadFactor > 1 && !highLoadWarned) {
+              highLoadWarned = true;
+              addLog('ai', '防封降速', `今日已投递 ${dailyApply.count} 次，已自动放慢投递间隔（×${loadFactor}），建议分早中晚时段投递`);
+            }
+            await waitOrStop(humanDelayMs(settings.applyDelayMin, settings.applyDelayMax, {
+              allowLongPause: settings.applyDelayMin >= 2000,
+              loadFactor
+            }));
           } else if (res.requested) {
-            await waitOrStop(rand(settings.delayMin, settings.delayMax));
+            await waitOrStop(humanDelayMs(settings.delayMin, settings.delayMax, {
+              allowLongPause: settings.delayMax >= 3000
+            }));
           }
         }
         if (checkedCount >= settings.maxJobs) break;
@@ -1288,6 +1384,10 @@
         const msg = `BOSS 触发访问验证（${e.message}，本轮已查 ${checkedCount} 个）。这通常受短时查详情总量或会话风控限制，建议：切为「仅在线」零详情直筛、每轮查 15~25 个并等待几分钟后重试。`;
         ui.setStatus(msg, true);
         addLog('warn', '风控', msg);
+        const explicitUntil = Number(e.unlockUntil) || 0;
+        const softUntil = explicitUntil || (Date.now() + 15 * 60 * 1000);
+        await setRiskLock(softUntil, msg, explicitUntil > Date.now());
+        ui.openSafetyDialog({ level: 'danger', lockUntil: softUntil, reason: msg });
       } else {
         console.error('[zdtd]', e);
         ui.setStatus('出错：' + e.message, true);
@@ -1333,6 +1433,7 @@
       completed,
       rulePills: summarizeActiveRules(settings)
     });
+    syncSafetyUI();
   }
 
   function filterAndSortPassed(passed) {
@@ -1602,6 +1703,18 @@
   }
 
   const SPEED_PRESETS = {
+    safeApply: {
+      label: '防封安全投递',
+      maxJobs: 40,
+      delayMin: 3500,
+      delayMax: 6500,
+      batchSize: 8,
+      batchCooldownSec: 30,
+      applyDelayMin: 7000,
+      applyDelayMax: 15000,
+      dailyApplyLimit: 60,
+      allowHtmlFallback: false
+    },
     safe: { label: '保守稳健', maxJobs: 120, delayMin: 3000, delayMax: 5500, batchSize: 10, batchCooldownSec: 20, allowHtmlFallback: false },
     balanced: { label: '均衡推荐', maxJobs: 300, delayMin: 2200, delayMax: 4200, batchSize: 15, batchCooldownSec: 15, allowHtmlFallback: false },
     online: { label: '仅在线零风控', maxActiveRank: 0, maxJobs: 300, delayMin: 1200, delayMax: 2400, batchSize: 25, batchCooldownSec: 10, allowHtmlFallback: false }
@@ -1638,6 +1751,11 @@
         updateStats();
         ui.showToast(`已应用「${label}」防风控节奏预设`, { tone: 'ok' });
         addLog('pass', '预设', `切换抓取节奏预设：${label}`);
+      },
+      async onClearRiskLock() {
+        await clearRiskLock();
+        ui.showToast('已解除风控冷却锁，建议降低单轮频率后运行', { tone: 'ok' });
+        addLog('pass', '风控', '用户已手动解除风控冷却锁');
       },
       async onCopyLogs(filterLevel) {
         const list = filterLevel === 'all' ? logs : logs.filter((l) => l.level === filterLevel);
@@ -2028,7 +2146,7 @@
     ui.renderRunButton(running, settings.workMode);
     if (ui.setAccountLabel) ui.setAccountLabel(accountName);
     refreshAllViews();
-    // 静默检查 GitHub 版本更新（6 小时缓存，不阻塞页面）
+    // 静默检查 GitHub 版本更新（10 分钟缓存，不阻塞页面）
     callBackground('zdtd-check-update', { force: false }).then((res) => {
       if (ui && res && res.ok) ui.renderUpdateInfo(res);
     }).catch(() => {});
@@ -2056,6 +2174,20 @@
     chrome.storage.onChanged.addListener((changes, area) => {
       if (area !== 'local') return;
       let changed = false;
+
+      if (changes.zdtd_update_cache && changes.zdtd_update_cache.newValue && ui) {
+        const nextUpd = changes.zdtd_update_cache.newValue;
+        storageGet(['zdtd_update_ignored']).then((st) => {
+          const ign = (st && st.zdtd_update_ignored) || '';
+          if (ui) {
+            ui.renderUpdateInfo({
+              ok: true,
+              ...nextUpd,
+              ignored: !!(nextUpd.hasUpdate && ign && nextUpd.remoteVersion === ign)
+            });
+          }
+        }).catch(() => {});
+      }
 
       // 实时同步来自 Popup 或其他 BOSS 标签页的配置方案变更（基于快照签名精确去重，零时间窗竞态）
       if (changes.zdtd_profiles || changes.zdtd_active_profile) {

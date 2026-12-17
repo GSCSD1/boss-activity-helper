@@ -205,6 +205,7 @@
               <button type="button" class="zd-prof-btn zd-prof-ren" title="重命名当前方案">${icon('edit', 16)}</button>
               <button type="button" class="zd-prof-btn zd-prof-del" title="删除当前方案">${icon('trash', 16)}</button>
             </div>
+            <button type="button" class="zd-icon-btn zd-safety-btn" title="防风控与安全投递指南" aria-label="防风控与安全投递指南">${icon('shield', 15)}<i class="zd-safety-dot" aria-hidden="true"></i></button>
             <button type="button" class="zd-icon-btn zd-min" title="收起到底部控制栏">${icon('minimize', 15)}</button>
           </div>
         </div>
@@ -468,9 +469,10 @@
                 </div>
               </div>
               <div class="zd-preset-row">
+                <button type="button" class="zd-preset-pill" data-speed-preset="safeApply" title="防封安全投递：每轮 40 个，查详情 3.5~6.5s，投递 7~15s，每日上限 60">防封安全投递</button>
                 <button type="button" class="zd-preset-pill" data-speed-preset="safe" title="间隔 3~5.5s，每 10 次冷却 20s">保守稳健</button>
                 <button type="button" class="zd-preset-pill" data-speed-preset="balanced" title="间隔 2.2~4.2s，每 15 次冷却 15s">均衡推荐</button>
-                <button type="button" class="zd-preset-pill" data-speed-preset="online" title="将活跃度改为仅在线，按预设调整请求间隔">仅在线直筛</button>
+                <button type="button" class="zd-preset-pill" data-speed-preset="online" title="将活跃度改为仅在线，零详情请求直筛">仅在线直筛</button>
               </div>
               <div class="zd-run-fields">
                 <label class="zd-fld"><span>每轮最多检查</span><input class="zd-max" type="number" min="1" max="2000" /></label>
@@ -739,6 +741,32 @@
       </dialog>
 
       <dialog class="zd-city-dialog" aria-label="请选择城市"></dialog>
+
+      <dialog class="zd-safety-dialog" aria-labelledby="zdtd-safety-title">
+        <div class="zd-safety-card">
+          <div class="zd-drawer-hd">
+            <span class="zd-drawer-title-wrap">${icon('shield', 16)}<span class="zd-drawer-title" id="zdtd-safety-title">防风控与安全投递指南</span></span>
+            <button type="button" class="zd-icon-btn zd-safety-close" title="关闭 (Esc)">${icon('close', 14)}</button>
+          </div>
+          <div class="zd-safety-banner" data-level="ok">
+            <strong class="zd-safety-status">当前状态良好 · 拟人节律与分段冷却已生效</strong>
+            <p class="zd-safety-detail">自动投递已内置非均匀拟人延迟、查后阅读停顿、每 8 次深冷却 45~85 秒及单日高负荷自动降速。</p>
+            <div class="zd-safety-lock-ops" style="display:none">
+              <button type="button" class="zd-btn zd-safety-unlock">已手动解除验证，解锁运行</button>
+            </div>
+          </div>
+          <ul class="zd-safety-rules">
+            <li><b>一号一环境</b><span>切勿在同一浏览器和同一 IP 下频繁退出切换多个 BOSS 账号，多账号请使用不同 Chrome 个人资料隔离。</span></li>
+            <li><b>分时段控制单日量</b><span>建议分早 / 中 / 晚 3 批投递，每批 20~30 个，单号单日控制在 60~80 次以内；切勿多号同日拉满 150 次。</span></li>
+            <li><b>优先「仅在线直筛」</b><span>无需筛选 JD 关键词时，切到「仅在线」可实现 0 详情接口请求直接筛选投递，大幅降低风控概率。</span></li>
+            <li><b>遇风控立刻停手</b><span>出现滑块验证或「访问受限」时请立即停止并等待解封时间结束，期间切勿反复刷新页面，否则可能触发续封。</span></li>
+          </ul>
+          <div class="zd-safety-foot">
+            <button type="button" class="zd-btn zd-primary zd-safety-apply-preset">${icon('shield', 13)}<span>一键应用防封安全投递预设</span></button>
+            <button type="button" class="zd-btn zd-safety-ok">我知道了</button>
+          </div>
+        </div>
+      </dialog>
     `;
 
     // 品牌图片失败回退到矢量图标
@@ -2093,6 +2121,98 @@
       }
     }
 
+    // 防风控与安全投递弹窗
+    const safetyDialog = $('.zd-safety-dialog');
+    let safetyCountdownTimer = 0;
+    let lastSafetyState = { level: 'ok', lockUntil: 0, reason: '', appliedToday: 0, dailyLimit: 50, applyDelayMin: 6000, applyDelayMax: 14000 };
+
+    function formatLockLeft(lockUntil) {
+      const leftSec = Math.max(0, Math.ceil((lockUntil - Date.now()) / 1000));
+      if (!leftSec) return '';
+      const h = Math.floor(leftSec / 3600);
+      const m = Math.floor((leftSec % 3600) / 60);
+      const s = leftSec % 60;
+      const dt = new Date(lockUntil);
+      const hm = `${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`;
+      return `${hm} 解封（剩余 ${h ? h + '小时' : ''}${m}分${s}秒）`;
+    }
+
+    function renderSafetyState(info) {
+      if (info && typeof info === 'object') lastSafetyState = { ...lastSafetyState, ...info };
+      const st = lastSafetyState;
+      const locked = st.lockUntil > Date.now();
+      const highLoad = !locked && (st.appliedToday >= 60 || (st.applyDelayMin > 0 && st.applyDelayMin < 5000));
+      const level = locked ? 'danger' : (st.level === 'danger' ? 'danger' : (highLoad || st.level === 'warn' ? 'warn' : 'ok'));
+
+      const btn = $('.zd-safety-btn');
+      if (btn) {
+        btn.dataset.level = level;
+        btn.title = locked
+          ? `风控冷却保护中（${formatLockLeft(st.lockUntil)}），点击查看`
+          : level === 'warn'
+            ? '当前投递负荷较高或间隔偏短，点击查看防风控建议'
+            : '防风控与安全投递指南';
+      }
+      const banner = $('.zd-safety-banner');
+      if (banner) banner.dataset.level = level;
+      const statusEl = $('.zd-safety-status');
+      const detailEl = $('.zd-safety-detail');
+      const lockOps = $('.zd-safety-lock-ops');
+      if (locked) {
+        if (statusEl) statusEl.textContent = `风控冷却锁定中 · ${formatLockLeft(st.lockUntil)}`;
+        if (detailEl) detailEl.textContent = st.reason || '检测到 BOSS 访问受限或安全验证，为防止继续请求导致延长封禁，已暂停自动运行。请勿频繁刷新页面。';
+        if (lockOps) lockOps.style.display = 'flex';
+      } else if (level === 'warn') {
+        const warns = [];
+        if (st.appliedToday >= 60) warns.push(`今日已投 ${st.appliedToday} 次（已自动启用高负荷降速）`);
+        if (st.applyDelayMin > 0 && st.applyDelayMin < 5000) warns.push(`投递间隔 ${Math.round(st.applyDelayMin / 1000)}s 偏短`);
+        if (statusEl) statusEl.textContent = `风控提示 · ${warns.join('，') || '建议保持低频分批投递'}`;
+        if (detailEl) detailEl.textContent = '建议点击下方「一键应用防封安全投递预设」，或稍作休息分时段继续。';
+        if (lockOps) lockOps.style.display = 'none';
+      } else {
+        if (statusEl) statusEl.textContent = `当前状态良好 · 今日已投 ${st.appliedToday}/${st.dailyLimit || 50} · 拟人节律生效中`;
+        if (detailEl) detailEl.textContent = `当前投递间隔 ${(st.applyDelayMin / 1000).toFixed(1)}~${(st.applyDelayMax / 1000).toFixed(1)}s，内置查后停顿、每 8 次深冷却 45~85 秒及异常自动熔断。`;
+        if (lockOps) lockOps.style.display = 'none';
+      }
+    }
+
+    function openSafetyDialog(info) {
+      if (info) renderSafetyState(info);
+      if (safetyDialog && !safetyDialog.open) safetyDialog.showModal();
+      clearInterval(safetyCountdownTimer);
+      if (lastSafetyState.lockUntil > Date.now()) {
+        safetyCountdownTimer = setInterval(() => {
+          renderSafetyState();
+          if (lastSafetyState.lockUntil <= Date.now()) {
+            clearInterval(safetyCountdownTimer);
+            safetyCountdownTimer = 0;
+          }
+        }, 1000);
+      }
+    }
+
+    if (safetyDialog) {
+      safetyDialog.addEventListener('close', () => {
+        clearInterval(safetyCountdownTimer);
+        safetyCountdownTimer = 0;
+      });
+      safetyDialog.addEventListener('click', (e) => {
+        if (e.target === safetyDialog) safetyDialog.close();
+      });
+    }
+    $('.zd-safety-btn')?.addEventListener('click', () => openSafetyDialog());
+    $('.zd-safety-close')?.addEventListener('click', () => safetyDialog?.close());
+    $('.zd-safety-ok')?.addEventListener('click', () => safetyDialog?.close());
+    $('.zd-safety-apply-preset')?.addEventListener('click', () => {
+      callbacks.onApplySpeedPreset && callbacks.onApplySpeedPreset('safeApply');
+      safetyDialog?.close();
+    });
+    $('.zd-safety-unlock')?.addEventListener('click', () => {
+      callbacks.onClearRiskLock && callbacks.onClearRiskLock();
+      renderSafetyState({ level: 'ok', lockUntil: 0, reason: '' });
+      safetyDialog?.close();
+    });
+
     return {
       panel, pill, $,
       ensureMounted() {
@@ -2105,9 +2225,10 @@
       renderStats, setStatus, setAiTestMsg, setAiTestBusy, setRulesMsg, setAccountLabel,
       renderRunButton, renderUpdateInfo, setUpdateChecking,
       renderResults, setCardApplying, renderBreakdown, renderLogs,
-      openGreetingDrawer, isDrawerOpenFor, showToast,
+      openGreetingDrawer, isDrawerOpenFor, openSafetyDialog, renderSafetyState, showToast,
       destroy() {
         cancelAnimationFrame(stickyRaf);
+        clearInterval(safetyCountdownTimer);
         sizeObserver.disconnect();
         headerObserver.disconnect();
         tabObserver.disconnect();
@@ -2116,6 +2237,7 @@
         window.removeEventListener('resize', paintTabInk);
         if (drawer.open) drawer.close();
         if (profileDialog.open) profileDialog.close();
+        if (safetyDialog && safetyDialog.open) safetyDialog.close();
         slot.remove();
         pill.remove();
         toastHost.remove();

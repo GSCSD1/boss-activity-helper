@@ -432,8 +432,8 @@
     workMode: 'filter',        // 'filter' 仅筛选 | 'apply' 筛选并自动投递
     greetingMode: 'default',   // 'default' 仅点沟通(BOSS默认招呼) | 'fill' AI/自定义填入待确认 | 'auto_send' AI/自定义自动发送
     dailyApplyLimit: 50,       // 每日投递上限
-    applyDelayMin: 4000,       // 投递最小间隔(ms)
-    applyDelayMax: 8000,       // 投递最大间隔(ms)
+    applyDelayMin: 6000,       // 投递最小间隔(ms)
+    applyDelayMax: 14000,      // 投递最大间隔(ms)
     fallbackGreeting: '您好，看到贵司招聘该岗位，我的背景和项目经验与岗位需求很匹配，方便发一份简历供您参考吗？',
     // AI 配置（兼容 OpenAI / DeepSeek / 硅基流动 / 百炼 / Ollama）
     aiPreset: 'deepseek',
@@ -529,6 +529,46 @@
   function escapeHtml(s) {
     return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => (
       { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  }
+
+  /**
+   * 从 BOSS「访问受限」提示文案中解析自动恢复时间戳（毫秒），未命中返回 0
+   * 支持「将于 2026-12-17 16:35 恢复正常」「将于 16:35 恢复」等格式
+   */
+  function parseBossBlockUntil(text, now = Date.now()) {
+    const s = String(text || '');
+    const full = s.match(/(20\d{2})[-/年](\d{1,2})[-/月](\d{1,2})\s*[日]?\s*(\d{1,2}):(\d{2})/);
+    if (full) {
+      const dt = new Date(
+        Number(full[1]), Number(full[2]) - 1, Number(full[3]),
+        Number(full[4]), Number(full[5]), 0, 0
+      );
+      const ts = dt.getTime();
+      if (Number.isFinite(ts) && ts > now) return ts;
+    }
+    const hm = s.match(/将于\s*(\d{1,2}):(\d{2})\s*恢复/);
+    if (hm) {
+      const base = new Date(now);
+      base.setHours(Number(hm[1]), Number(hm[2]), 0, 0);
+      let ts = base.getTime();
+      if (ts <= now) ts += 24 * 60 * 60 * 1000;
+      if (Number.isFinite(ts)) return ts;
+    }
+    return 0;
+  }
+
+  /**
+   * 拟人化非均匀随机延迟：三角分布集中于中段，且在高延迟区间下偶发模拟「停下来细读 JD」的长停顿
+   */
+  function humanDelayMs(minMs, maxMs, { allowLongPause = false, loadFactor = 1 } = {}) {
+    const lo = Math.max(0, Number(minMs) || 0);
+    const hi = Math.max(lo, Number(maxMs) || lo);
+    const tri = (Math.random() + Math.random()) / 2;
+    let delay = lo + tri * (hi - lo);
+    if (allowLongPause && hi >= 3000 && Math.random() < 0.14) {
+      delay += 4500 + Math.random() * 6500;
+    }
+    return Math.round(delay * Math.max(1, Number(loadFactor) || 1));
   }
 
   function escapeRegex(s) {
@@ -985,6 +1025,7 @@
     createProfile, normalizeStore, sanitizeSettings, summarizeActiveRules, todayKey,
     splitWords, parseSalary, isNonMonthlySalary, renderTemplate, parseAiMatchResponse, cleanGreetingText, parseAiReplies,
     escapeHtml, escapeRegex, sanitizeFilename, getExtVersion, pruneCache, pruneAppliedMap,
+    parseBossBlockUntil, humanDelayMs,
     icon, compareSemver, RULE_KEYS, extractRuleSettings, exportRulesPayload, parseImportedRules,
     extAlive, onExtInvalidated, storageGet, storageSet, storageRemove
   };

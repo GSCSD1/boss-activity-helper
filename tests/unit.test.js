@@ -374,3 +374,14 @@ test('城市分组数据覆盖 6 大页签、15 个热门城市与 BOSS cityGrou
   assert.deepStrictEqual([...parsed.extra].map((x) => [x[0], x[1]]), [['测试新城', '199990100']]);
   assert.deepStrictEqual([...parsed.byLetter.A].map((x) => [x[0], x[1]]), [['测试新城', '199990100']]);
 });
+
+test('parseBossBlockUntil 与 humanDelayMs 正确解析解封时间与拟人节律', () => {
+  const now = new Date(2026, 11, 17, 14, 30, 0).getTime();
+  const ts1 = ZD.parseBossBlockUntil('将于 2026-12-17 16:35 恢复正常', now);
+  assert.strictEqual(ts1, new Date(2026, 11, 17, 16, 35, 0).getTime());
+  const ts2 = ZD.parseBossBlockUntil('将于 16:35 恢复正常', now);
+  assert.strictEqual(ts2, new Date(2026, 11, 17, 16, 35, 0).getTime());
+  assert.strictEqual(ZD.parseBossBlockUntil('正常页面内容', now), 0);
+  const d = ZD.humanDelayMs(6000, 14000, { allowLongPause: false, loadFactor: 1.5 });
+  assert.ok(d >= 9000 && d <= 21000);
+});

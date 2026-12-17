@@ -744,9 +744,9 @@ try {
   await up.waitForSelector('#minSalaryK');
   await up.waitForFunction(() => document.querySelector('#includeWords').value === '前端，React Native', null, { timeout: 5000 });
   check(true, '弹窗保留工作台的多行词条边界和词组内空格');
-  await up.fill('#minSalaryK', '22');
+  await up.fill('#minSalaryK', '18');
   await up.dispatchEvent('#minSalaryK', 'change');
-  await mp.waitForFunction(() => document.querySelector('#zdtd-panel .zd-sal-min')?.value === '22', null, { timeout: 5000 });
+  await mp.waitForFunction(() => document.querySelector('#zdtd-panel .zd-sal-min')?.value === '18', null, { timeout: 5000 });
   check(true, 'Popup 修改筛选参数后，已打开的 BOSS 工作台实时同步无需刷新');
 
   console.log('\n[15] 自动加载更多时保持原生页面和隐藏卡片稳定');
