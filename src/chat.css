@@ -8,21 +8,21 @@
 }
 
 .zdq-root {
-  --zdq-bg: #f7f8fa;
+  --zdq-bg: #f8fafc;
   --zdq-surface: #ffffff;
-  --zdq-paper: #f1f3f5;
-  --zdq-ink: #111827;
-  --zdq-ink-2: #4b5563;
-  --zdq-ink-3: #6b7280;
-  --zdq-line: #e5e7eb;
-  --zdq-line-strong: #d1d5db;
-  --zdq-jade: #00a6a7;
-  --zdq-jade-deep: #008e8f;
-  --zdq-jade-soft: #eef9f9;
-  --zdq-jade-line: #b2e2e2;
-  --zdq-amber: #c27803;
-  --zdq-amber-soft: #fef6e7;
-  --zdq-amber-line: #f3d299;
+  --zdq-paper: #f1f5f9;
+  --zdq-ink: #0f172a;
+  --zdq-ink-2: #475569;
+  --zdq-ink-3: #64748b;
+  --zdq-line: #e2e8f0;
+  --zdq-line-strong: #cbd5e1;
+  --zdq-jade: #2563eb;
+  --zdq-jade-deep: #1d4ed8;
+  --zdq-jade-soft: #eff6ff;
+  --zdq-jade-line: #bfdbfe;
+  --zdq-amber: #d97706;
+  --zdq-amber-soft: #fffbeb;
+  --zdq-amber-line: #fde68a;
   --zdq-danger: #dc2626;
   --zdq-ease: cubic-bezier(.22, 1, .36, 1);
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",

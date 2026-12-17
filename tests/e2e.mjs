@@ -252,6 +252,13 @@ try {
     `方案 A 内嵌紧凑工具条注入成功 (pos=${panelPos}, w=${panelBox && Math.round(panelBox.width)}, h=${panelBox && Math.round(panelBox.height)})`);
   const brandImgOk = await page.locator('#zdtd-panel .zd-brand-img').evaluate((img) => img.complete && img.naturalWidth > 0);
   check(brandImgOk, '品牌图标真实素材加载成功');
+  // 验证插件加载后自动弹出防风控提示弹窗，勾选今日不再自动弹出后关闭
+  await page.waitForSelector('#zdtd-panel .zd-safety-dialog[open]', { timeout: 3000 });
+  check(true, '插件加载后自动弹出防风控提示弹窗');
+  await page.screenshot({ path: `${SCRATCH}/v3-safety.png` });
+  await page.check('#zdtd-panel .zd-safety-mute-cb');
+  await page.click('#zdtd-panel .zd-safety-ok');
+  await page.waitForFunction(() => !document.querySelector('#zdtd-panel .zd-safety-dialog')?.open, null, { timeout: 3000 });
 
   // [3] 自动筛选：验证活跃度 + 外包库 + JD外包扫描 + JD排除词 + 已沟通 + 猎头
   console.log('\n[3] 完整筛选流水线（活跃度 + JD + 外包库 + 已沟通）');

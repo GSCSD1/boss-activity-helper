@@ -24,6 +24,7 @@
   const ACCOUNTS_KEY = 'zdtd_accounts_state';
   const LAST_ACC_KEY = 'zdtd_last_account';
   const RISK_LOCK_KEY = 'zdtd_risk_lock';
+  const SAFETY_MUTE_KEY = 'zdtd_safety_mute_date';
   const CACHE_TTL = 4 * 60 * 60 * 1000;
   const UNKNOWN_TTL = 30 * 60 * 1000;
 
@@ -37,6 +38,8 @@
   let accountName = '';
   let riskLockUntil = 0;
   let riskLockReason = '';
+  let safetyMutedToday = false;
+  let safetyAutoOpened = false;
   let highLoadWarned = false;
   let appliedMap = {};        // { [jobId]: timestamp } (按当前登录 BOSS 账号独立隔离)
   let dailyApply = { date: todayKey(), count: 0 };
@@ -229,8 +232,9 @@
     accountName = det.name;
     const r = await storageGet([
       'zdtd_profiles', 'zdtd_active_profile', 'zdtd_settings',
-      CACHE_KEY, APPLIED_KEY, DAILY_KEY, ACCOUNTS_KEY, 'zdtd_ui_collapsed', RISK_LOCK_KEY
+      CACHE_KEY, APPLIED_KEY, DAILY_KEY, ACCOUNTS_KEY, 'zdtd_ui_collapsed', RISK_LOCK_KEY, SAFETY_MUTE_KEY
     ]);
+    safetyMutedToday = (r[SAFETY_MUTE_KEY] || '') === todayKey();
     if (r[RISK_LOCK_KEY] && Number(r[RISK_LOCK_KEY].until) > Date.now()) {
       riskLockUntil = Number(r[RISK_LOCK_KEY].until);
       riskLockReason = String(r[RISK_LOCK_KEY].reason || '');
@@ -1757,6 +1761,11 @@
         ui.showToast('已解除风控冷却锁，建议降低单轮频率后运行', { tone: 'ok' });
         addLog('pass', '风控', '用户已手动解除风控冷却锁');
       },
+      async onMuteSafetyToday(mute) {
+        safetyMutedToday = !!mute;
+        if (mute) await storageSet({ [SAFETY_MUTE_KEY]: todayKey() });
+        else await storageRemove([SAFETY_MUTE_KEY]);
+      },
       async onCopyLogs(filterLevel) {
         const list = filterLevel === 'all' ? logs : logs.filter((l) => l.level === filterLevel);
         if (!list.length) {
@@ -2150,6 +2159,21 @@
     callBackground('zdtd-check-update', { force: false }).then((res) => {
       if (ui && res && res.ok) ui.renderUpdateInfo(res);
     }).catch(() => {});
+
+    // 插件加载完成后自动弹出防风控提示弹窗（勾选「今日不再自动弹出」或收起态时跳过）
+    if (!collapsed && !safetyAutoOpened && !safetyMutedToday) {
+      safetyAutoOpened = true;
+      setTimeout(() => {
+        if (ui && typeof ui.openSafetyDialog === 'function') {
+          const liveBlock = detectLivePageBlock();
+          if (liveBlock.blocked) {
+            setRiskLock(liveBlock.until, liveBlock.reason, true).catch(() => {});
+          }
+          syncSafetyUI();
+          ui.openSafetyDialog();
+        }
+      }, 280);
+    }
   }
 
   // popup 发来的指令与跨页同步

@@ -182,6 +182,7 @@
             </div>
             <div class="zd-brand-text">
               <span class="zd-title">活跃度助手</span>
+              <span class="zd-edition-tag" title="防风控拟人节律版">防风控版</span>
               <button type="button" class="zd-check-update" title="点击检查更新" aria-label="检查更新">
                 <span class="zd-check-update-txt">v${esc(extVersion)}</span>
               </button>
@@ -762,8 +763,11 @@
             <li><b>遇风控立刻停手</b><span>出现滑块验证或「访问受限」时请立即停止并等待解封时间结束，期间切勿反复刷新页面，否则可能触发续封。</span></li>
           </ul>
           <div class="zd-safety-foot">
-            <button type="button" class="zd-btn zd-primary zd-safety-apply-preset">${icon('shield', 13)}<span>一键应用防封安全投递预设</span></button>
-            <button type="button" class="zd-btn zd-safety-ok">我知道了</button>
+            <label class="zd-safety-mute"><input type="checkbox" class="zd-safety-mute-cb" /><span>今日不再自动弹出</span></label>
+            <div class="zd-safety-foot-btns">
+              <button type="button" class="zd-btn zd-primary zd-safety-apply-preset">${icon('shield', 13)}<span>一键应用防封安全投递预设</span></button>
+              <button type="button" class="zd-btn zd-safety-ok">我知道了</button>
+            </div>
           </div>
         </div>
       </dialog>
@@ -2191,26 +2195,33 @@
       }
     }
 
+    function closeSafetyDialog() {
+      const muteCb = $('.zd-safety-mute-cb');
+      if (muteCb && muteCb.checked && callbacks.onMuteSafetyToday) {
+        callbacks.onMuteSafetyToday(true);
+      }
+      safetyDialog?.close();
+    }
     if (safetyDialog) {
       safetyDialog.addEventListener('close', () => {
         clearInterval(safetyCountdownTimer);
         safetyCountdownTimer = 0;
       });
       safetyDialog.addEventListener('click', (e) => {
-        if (e.target === safetyDialog) safetyDialog.close();
+        if (e.target === safetyDialog) closeSafetyDialog();
       });
     }
     $('.zd-safety-btn')?.addEventListener('click', () => openSafetyDialog());
-    $('.zd-safety-close')?.addEventListener('click', () => safetyDialog?.close());
-    $('.zd-safety-ok')?.addEventListener('click', () => safetyDialog?.close());
+    $('.zd-safety-close')?.addEventListener('click', closeSafetyDialog);
+    $('.zd-safety-ok')?.addEventListener('click', closeSafetyDialog);
     $('.zd-safety-apply-preset')?.addEventListener('click', () => {
       callbacks.onApplySpeedPreset && callbacks.onApplySpeedPreset('safeApply');
-      safetyDialog?.close();
+      closeSafetyDialog();
     });
     $('.zd-safety-unlock')?.addEventListener('click', () => {
       callbacks.onClearRiskLock && callbacks.onClearRiskLock();
       renderSafetyState({ level: 'ok', lockUntil: 0, reason: '' });
-      safetyDialog?.close();
+      closeSafetyDialog();
     });
 
     return {

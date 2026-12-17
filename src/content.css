@@ -1,19 +1,19 @@
-/* 活跃度助手 · 工作台视觉体系：中性冷白 + BOSS 原生青 (#00A6A7) + 物理阻尼动效 + 杂志感卡片排布。
-   全部选择器限定在插件节点内，避免影响 BOSS 原生页面。 */
+/* 活跃度助手 · 防风控护盾版视觉体系：冷静石板白灰 + 护盾钴蓝 (#2563EB) + 物理阻尼动效 + 横向叠牌。
+   与普通青绿版形成清晰视觉区分；全部选择器限定在插件节点内，避免影响 BOSS 原生页面。 */
 #zdtd-panel, #zdtd-pill, #zdtd-toast-host {
-  --zd-bg: #f7f8fa;
+  --zd-bg: #f8fafc;
   --zd-surface: #ffffff;
-  --zd-paper: #f7f8fa;
-  --zd-subtle: #f1f3f5;
-  --zd-border: #e5e7eb;
-  --zd-border-strong: #d1d5db;
-  --zd-text: #111827;
-  --zd-text-2: #4b5563;
-  --zd-text-3: #8c95a4;
-  --zd-jade: #00a6a7;
-  --zd-jade-deep: #008e8f;
-  --zd-jade-soft: #edf9f9;
-  --zd-jade-line: #b2e6e6;
+  --zd-paper: #f8fafc;
+  --zd-subtle: #f1f5f9;
+  --zd-border: #e2e8f0;
+  --zd-border-strong: #cbd5e1;
+  --zd-text: #0f172a;
+  --zd-text-2: #475569;
+  --zd-text-3: #64748b;
+  --zd-jade: #2563eb;
+  --zd-jade-deep: #1d4ed8;
+  --zd-jade-soft: #eff6ff;
+  --zd-jade-line: #bfdbfe;
   --zd-accent: var(--zd-jade);
   --zd-accent-hover: var(--zd-jade-deep);
   --zd-accent-soft: var(--zd-jade-soft);
@@ -21,11 +21,11 @@
   --zd-success: #15803d;
   --zd-danger: #dc2626;
   --zd-danger-soft: #fef2f2;
-  --zd-ai: #b45309;
-  --zd-ai-soft: #fef9ec;
+  --zd-ai: #d97706;
+  --zd-ai-soft: #fffbeb;
   --zd-ai-line: #fde68a;
-  --zd-salary: #d94832;
-  --zd-ink-console: #f9fafb;
+  --zd-salary: #dc2626;
+  --zd-ink-console: #f8fafc;
   --zd-radius: 10px;
   --zd-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%236b7280' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
   --zd-ease: cubic-bezier(0.22, 1, 0.36, 1);
@@ -176,10 +176,16 @@ body.zdtd-top-mode :is(#wrap, #main, .page-job-wrapper) {
 #zdtd-panel.zd-stuck.zd-stuck-flush .zd-head { border-radius: 0; }
 #zdtd-panel .zd-head {
   position: sticky; top: 0; z-index: 5;
-  background: var(--zd-surface);
+  background: linear-gradient(180deg, #ffffff 0%, #f8fbff 100%);
+  border-top: 2px solid var(--zd-jade);
   border-bottom: 1px solid var(--zd-border);
   border-radius: calc(var(--zd-radius) - 1px) calc(var(--zd-radius) - 1px) 0 0;
   color: var(--zd-text);
+}
+#zdtd-panel .zd-edition-tag {
+  display: inline-flex; align-items: center; height: 19px; padding: 0 6px;
+  border-radius: 4px; font-size: 10.5px; font-weight: 700; letter-spacing: .02em;
+  background: var(--zd-jade-soft); color: var(--zd-jade-deep); border: 1px solid var(--zd-jade-line);
 }
 #zdtd-panel .zd-head-top {
   display: flex; align-items: center; height: var(--zd-head-h); padding: 0 16px;
@@ -1040,7 +1046,12 @@ body.zdtd-top-mode :is(#wrap, #main, .page-job-wrapper) {
   font-size: 12px; line-height: 1.55; color: var(--zd-text-2);
 }
 #zdtd-panel .zd-safety-rules b { display: block; font-size: 12.5px; color: var(--zd-text); margin-bottom: 2px; }
-#zdtd-panel .zd-safety-foot { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+#zdtd-panel .zd-safety-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+#zdtd-panel .zd-safety-mute {
+  display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--zd-text-2); cursor: pointer;
+}
+#zdtd-panel .zd-safety-mute input { width: 14px; height: 14px; accent-color: var(--zd-jade); cursor: pointer; }
+#zdtd-panel .zd-safety-foot-btns { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-left: auto; }
 @keyframes zd-dialog-in {
   from { opacity: 0; transform: translateY(10px) scale(.96); }
   to { opacity: 1; transform: none; }
@@ -1252,7 +1263,7 @@ body.zdtd-top-mode :is(#wrap, #main, .page-job-wrapper) {
   #zdtd-panel .zd-title { font-size: 13.5px; }
   #zdtd-panel .zd-brand-badge { width: 26px; height: 26px; }
   #zdtd-panel .zd-brand, #zdtd-panel .zd-brand-text { gap: 5px; }
-  #zdtd-panel .zd-check-update { display: none; }
+  #zdtd-panel .zd-check-update, #zdtd-panel .zd-edition-tag { display: none; }
   #zdtd-panel .zd-tab { padding: 0 3px; gap: 4px; font-size: 12px; }
   #zdtd-panel .zd-profile-bar { padding: 1px; }
   #zdtd-panel .zd-profile-bar select.zd-profile-sel { width: 74px; font-size: 12px; padding-right: 15px; background-position: right 2px center; }
