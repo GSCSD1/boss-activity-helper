@@ -1,7 +1,8 @@
 const {
-  DEFAULT_PROFILE_SETTINGS, ACTIVE_LEVELS, CITIES, getCityName, buildCityOptionsHtml, mountCityDialog,
+  ACTIVE_THEME, DEFAULT_PROFILE_SETTINGS, ACTIVE_LEVELS, CITIES, getCityName, buildCityOptionsHtml, mountCityDialog,
   normalizeStore, sanitizeSettings, splitWords, todayKey, escapeHtml, getExtVersion, icon
 } = window.ZD;
+document.documentElement.dataset.theme = ACTIVE_THEME || 'monochrome';
 const { validatePatterns } = window.ZDFilters || { validatePatterns: () => [] };
 const $ = (id) => document.getElementById(id);
 const esc = escapeHtml;

@@ -1184,6 +1184,7 @@
     const shadow = host.attachShadow({ mode: 'open' });
     const root = document.createElement('div');
     root.className = 'zdq-root';
+    root.dataset.theme = (ZD && ZD.ACTIVE_THEME) || 'monochrome';
     root.innerHTML = buildTemplate();
     shadow.appendChild(root);
     parent.appendChild(host);

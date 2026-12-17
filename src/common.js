@@ -1,5 +1,9 @@
 // 公共常量、配置方案模型、AI 预设与基础解析函数（popup / content / sw / tests 共用）
 (function (global) {
+  // 全局主题开关（仅代码级控制，不向用户提供手动切换入口）：
+  // 'monochrome' = 灰白防御态（黑白照片风格，当前默认） | 'classic' = 经典中性白灰 × BOSS 青绿主题
+  const ACTIVE_THEME = 'monochrome';
+
   const ACTIVE_LEVELS = [
     { rank: 0, label: '在线' },
     { rank: 1, label: '刚刚活跃' },
@@ -1015,6 +1019,7 @@
   }
 
   global.ZD = {
+    ACTIVE_THEME,
     ACTIVE_LEVELS, UNKNOWN_RANK, parseActiveRank, rankLabel,
     HOT_CITIES, CITY_TABS, CITY_GROUPS, CITIES, getCityName,
     parseBossCityGroups, parseBossCityGroupMap, buildCityOptionsHtml, mountCityDialog,

@@ -1,7 +1,7 @@
 // BOSS 职位页工作台、折叠控制条和结果视图。
 (function (global) {
   const {
-    ACTIVE_LEVELS, CITIES, getCityName, parseBossCityGroups, parseBossCityGroupMap, buildCityOptionsHtml, mountCityDialog,
+    ACTIVE_THEME, ACTIVE_LEVELS, CITIES, getCityName, parseBossCityGroups, parseBossCityGroupMap, buildCityOptionsHtml, mountCityDialog,
     DEGREES, SCALES, EXPERIENCES, OUTSOURCE_COMPANIES,
     AI_PRESETS, DEFAULT_GREETING_PROMPT, DEFAULT_MATCH_PROMPT, DEFAULT_REPLY_PROMPT,
     REPLY_STYLES, DEFAULT_PROFILE_SETTINGS,
@@ -90,8 +90,10 @@
     // -------------------------------------------------------- 非阻塞式全局 Toast 容器（支持一键撤销）
     let toastHost = document.getElementById('zdtd-toast-host');
     if (toastHost) toastHost.remove();
+    const themeName = ACTIVE_THEME || 'monochrome';
     toastHost = document.createElement('div');
     toastHost.id = 'zdtd-toast-host';
+    toastHost.dataset.theme = themeName;
     toastHost.setAttribute('aria-live', 'polite');
     document.body.appendChild(toastHost);
 
@@ -136,6 +138,7 @@
     // -------------------------------------------------------- 底部居中横向悬浮控制栏
     const pill = document.createElement('div');
     pill.id = 'zdtd-pill';
+    pill.dataset.theme = themeName;
     pill.setAttribute('role', 'group');
     pill.title = '点击展开工作台';
     pill.innerHTML = `
@@ -160,6 +163,7 @@
     // -------------------------------------------------------- 工作台
     const panel = document.createElement('div');
     panel.id = 'zdtd-panel';
+    panel.dataset.theme = themeName;
     panel.setAttribute('role', 'region');
     panel.setAttribute('aria-label', '活跃度助手');
 

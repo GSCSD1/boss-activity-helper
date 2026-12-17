@@ -8,23 +8,22 @@
 }
 
 .zdq-root {
-  color-scheme: dark;
-  --zdq-bg: #0e090a;
-  --zdq-surface: #181012;
-  --zdq-paper: #221518;
-  --zdq-ink: #f8ecee;
-  --zdq-ink-2: #c9b2b7;
-  --zdq-ink-3: #8f747a;
-  --zdq-line: #3a1c22;
-  --zdq-line-strong: #5c2730;
-  --zdq-jade: #e11d48;
-  --zdq-jade-deep: #fb7185;
-  --zdq-jade-soft: #2b1118;
-  --zdq-jade-line: #7f1d28;
-  --zdq-amber: #f59e0b;
-  --zdq-amber-soft: #2a1d0d;
-  --zdq-amber-line: #784812;
-  --zdq-danger: #f87171;
+  --zdq-bg: #f7f8fa;
+  --zdq-surface: #ffffff;
+  --zdq-paper: #f1f3f5;
+  --zdq-ink: #111827;
+  --zdq-ink-2: #4b5563;
+  --zdq-ink-3: #6b7280;
+  --zdq-line: #e5e7eb;
+  --zdq-line-strong: #d1d5db;
+  --zdq-jade: #00a6a7;
+  --zdq-jade-deep: #008e8f;
+  --zdq-jade-soft: #eef9f9;
+  --zdq-jade-line: #b2e2e2;
+  --zdq-amber: #c27803;
+  --zdq-amber-soft: #fef6e7;
+  --zdq-amber-line: #f3d299;
+  --zdq-danger: #dc2626;
   --zdq-ease: cubic-bezier(.22, 1, .36, 1);
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
     "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
@@ -33,6 +32,29 @@
   color: var(--zdq-ink);
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
+}
+
+.zdq-root[data-theme="monochrome"] {
+  --zdq-bg: #f4f4f4;
+  --zdq-surface: #ffffff;
+  --zdq-paper: #efefef;
+  --zdq-ink: #141414;
+  --zdq-ink-2: #4a4a4a;
+  --zdq-ink-3: #787878;
+  --zdq-line: #dcdcdc;
+  --zdq-line-strong: #b8b8b8;
+  --zdq-jade: #1f1f1f;
+  --zdq-jade-deep: #000000;
+  --zdq-jade-soft: #efefef;
+  --zdq-jade-line: #c8c8c8;
+  --zdq-amber: #333333;
+  --zdq-amber-soft: #f2f2f2;
+  --zdq-amber-line: #cccccc;
+  --zdq-danger: #1f1f1f;
+}
+.zdq-root[data-theme="monochrome"] > .zdq-fab,
+.zdq-root[data-theme="monochrome"] > .zdq-panel {
+  filter: grayscale(100%) contrast(1.03);
 }
 
 .zdq-root *,
