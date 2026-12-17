@@ -783,6 +783,79 @@ try {
   check(sample.atEnd && sample.stable && sample.y === 0 && sample.total === '12',
     `仅滚动内层列表，筛除职位没有闪回，成功加载第二页 ${JSON.stringify(sample)}`);
 
+  console.log('\n[16] 原生点击投递优先链路（点卡片 → 切右侧详情 → 点「立即沟通」→ 自动点「留在此页」）');
+  const np = await ctx.newPage();
+  let nativeFallbackApiCalls = 0;
+  await np.route('https://www.zhipin.com/wapi/zpgeek/friend/add.json*', (route) => {
+    nativeFallbackApiCalls++;
+    return json(route, { code: 0, message: 'Success', zpData: { showGreeting: true } });
+  });
+  await np.goto('https://www.zhipin.com/web/geek/jobs?query=前端&city=101010100&prefix=native');
+  await np.waitForSelector('#zdtd-panel');
+  await np.waitForFunction(() => document.querySelector('.zd-st-total')?.textContent === '11');
+  // 注入模拟 BOSS 右侧分栏详情与卡片点击联动 + 沟通成功后「留在此页」弹窗
+  await np.evaluate(() => {
+    window.__nativeClicks = { card: 0, chatBtn: 0, stay: 0 };
+    const detail = document.createElement('div');
+    detail.className = 'job-detail-box';
+    detail.style.cssText = 'width:420px;min-height:220px;padding:16px;border:1px solid #ddd;margin-top:12px;';
+    detail.innerHTML = '<h2 class="d-title"></h2><div class="job-detail-op"><button type="button" class="op-btn-chat">立即沟通</button></div>';
+    document.body.appendChild(detail);
+
+    document.querySelectorAll('#list .job-card-box').forEach((card) => {
+      card.addEventListener('click', (e) => {
+        e.preventDefault();
+        window.__nativeClicks.card++;
+        const a = card.querySelector('a[href*="/job_detail/"]');
+        const title = a ? a.textContent.trim() : '';
+        const href = a ? a.getAttribute('href') : '';
+        const m = href.match(/job_detail\/([^.]+)\.html/);
+        detail.dataset.jobId = m ? m[1] : '';
+        detail.querySelector('.d-title').textContent = title;
+        const btn = detail.querySelector('.op-btn-chat');
+        btn.textContent = '立即沟通';
+        btn.onclick = () => {
+          window.__nativeClicks.chatBtn++;
+          btn.textContent = '继续沟通';
+          const dlg = document.createElement('div');
+          dlg.className = 'dialog-wrap greet-boss-dialog';
+          dlg.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.4);display:flex;align-items:center;justify-content:center;z-index:999999;';
+          dlg.innerHTML = '<div class="dialog-container" style="background:#fff;padding:20px;border-radius:10px;">' +
+            '<p>已向BOSS打招呼，是否前往聊天？</p>' +
+            '<button type="button" class="btn cancel-btn">留在此页</button>' +
+            '</div>';
+          dlg.querySelector('.cancel-btn').onclick = () => {
+            window.__nativeClicks.stay++;
+            dlg.remove();
+          };
+          document.body.appendChild(dlg);
+        };
+      });
+    });
+  });
+  await np.selectOption('#zdtd-panel .zd-active-quick', '0');
+  await np.click('#zdtd-panel .zd-tab[data-tab="ai"]');
+  await np.fill('#zdtd-panel .zd-daily-limit', '1');
+  await np.fill('#zdtd-panel .zd-amin', '200');
+  await np.fill('#zdtd-panel .zd-amax', '200');
+  await np.dispatchEvent('#zdtd-panel .zd-amax', 'change');
+  await np.click('#zdtd-panel .zd-clear-applied-2');
+  await np.click('#zdtd-panel .zd-reset-daily-2');
+  await np.click('#zdtd-panel .zd-tab[data-tab="dashboard"]');
+  await np.click('#zdtd-panel .zd-mode-seg input[value="apply"]', { force: true });
+  await np.click('#zdtd-panel .zd-start');
+  await np.waitForFunction(() => /开始筛选并投递/.test(document.querySelector('#zdtd-panel .zd-start')?.textContent || ''), null, { timeout: 20000 });
+  const nc = await np.evaluate(() => ({
+    clicks: window.__nativeClicks,
+    stayLeft: document.querySelectorAll('.greet-boss-dialog').length
+  }));
+  await np.click('#zdtd-panel .zd-tab[data-tab="logs"]');
+  const nativeLogs = await np.textContent('#zdtd-panel .zd-logs') || '';
+  check(nc.clicks.card >= 1 && nc.clicks.chatBtn === 1 && nc.clicks.stay === 1 && nc.stayLeft === 0,
+    `原生点击完整走通：点卡片 ${nc.clicks.card} 次，点「立即沟通」${nc.clicks.chatBtn} 次，自动点「留在此页」${nc.clicks.stay} 次`);
+  check(nativeFallbackApiCalls === 0 && /原生点击/.test(nativeLogs),
+    `优先原生点击成功，未触发接口兜底 (fallback=${nativeFallbackApiCalls})`);
+
   console.log('\n页面 JS 错误：', consoleErrors.length ? consoleErrors : '无');
   check(consoleErrors.length === 0, '无页面脚本异常');
 } catch (e) {

@@ -846,8 +846,88 @@
     return { kind: 'none', clicked: false, text: '' };
   }
 
-  function findVisibleNativeChatBtn(pattern) {
-    const nodes = document.querySelectorAll('.btn-startchat, .op-btn-chat, .job-detail-op a, .job-detail-op button, a[ka*="chat"], button');
+  function dispatchHumanClick(el) {
+    if (!el) return;
+    try {
+      const r = el.getBoundingClientRect();
+      const x = r.left + r.width * (0.28 + Math.random() * 0.44);
+      const y = r.top + r.height * (0.28 + Math.random() * 0.44);
+      const base = { bubbles: true, cancelable: true, view: window, clientX: x, clientY: y, button: 0 };
+      if (typeof PointerEvent === 'function') {
+        el.dispatchEvent(new PointerEvent('pointerover', { ...base, pointerType: 'mouse' }));
+        el.dispatchEvent(new PointerEvent('pointerenter', { ...base, bubbles: false, pointerType: 'mouse' }));
+        el.dispatchEvent(new PointerEvent('pointermove', { ...base, pointerType: 'mouse' }));
+      }
+      el.dispatchEvent(new MouseEvent('mouseover', base));
+      el.dispatchEvent(new MouseEvent('mouseenter', { ...base, bubbles: false }));
+      el.dispatchEvent(new MouseEvent('mousemove', base));
+      if (typeof PointerEvent === 'function') {
+        el.dispatchEvent(new PointerEvent('pointerdown', { ...base, buttons: 1, pointerType: 'mouse' }));
+      }
+      el.dispatchEvent(new MouseEvent('mousedown', { ...base, buttons: 1 }));
+      if (typeof PointerEvent === 'function') {
+        el.dispatchEvent(new PointerEvent('pointerup', { ...base, buttons: 0, pointerType: 'mouse' }));
+      }
+      el.dispatchEvent(new MouseEvent('mouseup', { ...base, buttons: 0 }));
+      el.click();
+    } catch (e) {
+      try { el.click(); } catch (_) { /* ignore */ }
+    }
+  }
+
+  function dismissGreetSuccessModal() {
+    const ownPanel = document.getElementById('zdtd-panel');
+    const ownPill = document.getElementById('zdtd-pill');
+    const seen = new Set();
+    const candidates = [
+      ...document.querySelectorAll('.dialog-wrap, .dialog-container, .boss-popup__wrapper, .boss-dialog, .dialog-layer, .el-dialog__wrapper, .greet-boss-dialog, [role="dialog"]')
+    ];
+    for (const el of document.body ? document.body.children : []) {
+      if (candidates.includes(el)) continue;
+      if (getComputedStyle(el).position === 'fixed') candidates.push(el);
+    }
+    for (const dlg of candidates) {
+      if (!dlg || seen.has(dlg)) continue;
+      seen.add(dlg);
+      if (dlg.closest('#zdtd-panel, #zdtd-pill, #zdtd-toast-host')) continue;
+      if ((ownPanel && dlg.contains(ownPanel)) || (ownPill && dlg.contains(ownPill))) continue;
+      const st = getComputedStyle(dlg);
+      if (st.display === 'none' || st.visibility === 'hidden' || st.opacity === '0') continue;
+      const rect = dlg.getBoundingClientRect();
+      if (rect.width < 120 || rect.height < 60) continue;
+      const txt = (dlg.innerText || dlg.textContent || '').replace(/\s+/g, ' ').trim();
+      if (!txt || /安全中心|行为异常|滑块|验证码|登录|扫码|沟通上限|温馨提示|位BOSS沟通/.test(txt)) continue;
+      if (!/(留在此页|继续浏览|已向.*(?:打招呼|发送)|已发送招呼|沟通已发起|继续找工作)/.test(txt)) continue;
+
+      const btns = [...dlg.querySelectorAll('button, a, .btn, .cancel-btn, .boss-btn, [role="button"], span')];
+      let stayBtn = btns.find((b) => {
+        const label = (b.textContent || '').replace(/\s+/g, '');
+        if (!/^(留在此页|继续浏览|继续找工作|稍后再说|暂不|关闭)$/.test(label)) return false;
+        const bst = getComputedStyle(b);
+        if (bst.display === 'none' || bst.visibility === 'hidden') return false;
+        const br = b.getBoundingClientRect();
+        return br.width > 0 && br.height > 0;
+      });
+      if (!stayBtn) {
+        stayBtn = [...dlg.querySelectorAll('.icon-close, .close, [aria-label="Close"], [aria-label="关闭"]')].find((b) => {
+          const bst = getComputedStyle(b);
+          if (bst.display === 'none' || bst.visibility === 'hidden') return false;
+          const br = b.getBoundingClientRect();
+          return br.width > 0 && br.height > 0;
+        });
+      }
+      if (stayBtn) {
+        dispatchHumanClick(stayBtn);
+        return { dismissed: true, greeted: true };
+      }
+      return { dismissed: false, greeted: true };
+    }
+    return { dismissed: false, greeted: false };
+  }
+
+  function findVisibleNativeChatBtn(pattern, scope = document) {
+    const root = scope || document;
+    const nodes = root.querySelectorAll('.btn-startchat, .op-btn-chat, .job-detail-op a, .job-detail-op button, a[ka*="chat"], button');
     for (const el of nodes) {
       if (el.closest('#zdtd-slot, #zdtd-panel, #zdtd-pill, #zdtd-toast-host')) continue;
       const txt = (el.textContent || '').replace(/\s+/g, '');
@@ -858,6 +938,153 @@
       if (r.width > 0 && r.height > 0) return el;
     }
     return null;
+  }
+
+  function findNativeJobCard(job) {
+    const links = [...document.querySelectorAll('a[href*="/job_detail/"]')];
+    for (const a of links) {
+      if (a.closest('#zdtd-slot, #zdtd-panel, #zdtd-pill, #zdtd-toast-host')) continue;
+      if (jobIdFromHref(a.getAttribute('href')) !== job.id) continue;
+      const card = cardOf(a);
+      if (!card || card.classList.contains('zd-hidden')) continue;
+      const st = getComputedStyle(card);
+      if (st.display === 'none' || st.visibility === 'hidden') continue;
+      const r = card.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) return { link: a, card };
+    }
+    return null;
+  }
+
+  function findNativeDetailContainer() {
+    const sels = ['.job-detail-box', '.job-detail-container', '.job-detail-area', '.job-detail-wrapper', '.detail-box'];
+    for (const sel of sels) {
+      for (const el of document.querySelectorAll(sel)) {
+        if (el.closest('#zdtd-slot, #zdtd-panel, #zdtd-pill, #zdtd-toast-host')) continue;
+        const st = getComputedStyle(el);
+        if (st.display === 'none' || st.visibility === 'hidden') continue;
+        const r = el.getBoundingClientRect();
+        if (r.width > 200 && r.height > 120) return el;
+      }
+    }
+    return null;
+  }
+
+  function detailMatchesJob(container, job) {
+    if (!container || !job) return false;
+    const links = container.querySelectorAll('a[href*="/job_detail/"]');
+    for (const a of links) {
+      if (jobIdFromHref(a.getAttribute('href')) === job.id) return true;
+    }
+    if (container.dataset && container.dataset.jobId === job.id) return true;
+    const txt = (container.innerText || container.textContent || '').replace(/\s+/g, ' ');
+    const nameKey = String(job.name || '').trim().slice(0, 12);
+    const compKey = String(job.company || '').trim();
+    if (nameKey && txt.includes(nameKey)) return true;
+    if (compKey.length >= 2 && txt.includes(compKey)) return true;
+    return false;
+  }
+
+  /**
+   * 原生点击投递优先链路：
+   * 1. 在列表 DOM 中定位该职位卡片并温和滚入视野，模拟鼠标点击展开右侧详情；
+   * 2. 校验右侧详情确实切换到当前岗位后，随机停顿模拟阅读 JD；
+   * 3. 点击原生「立即沟通」按钮，自动处理「留在此页」提示框与 120/150 次配额弹窗；
+   * 4. 若卡片不在 DOM 或未找到匹配详情的原生按钮，返回 fallbackToApi=true 由调用方无缝兜底。
+   */
+  async function tryNativeApplyJob(job) {
+    try {
+      const found = findNativeJobCard(job);
+      if (!found) return { attempted: false, fallbackToApi: true };
+      const { card } = found;
+
+      // 优先检查卡片内部是否直接自带可见的沟通按钮；否则走右侧分栏详情链路
+      let btnScope = findVisibleNativeChatBtn(/立即沟通|继续沟通/, card) ? card : null;
+      if (!btnScope) {
+        const cr = card.getBoundingClientRect();
+        if (cr.top < 80 || cr.bottom > window.innerHeight - 40) {
+          card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          await waitOrStop(rand(180, 340));
+          if (stopFlag) return { attempted: true, ok: false, stopped: true };
+        }
+        // 避免直接点击带 target="_blank" 的 <a> 导致跳新标签，优先点卡片容器或非链接内容区
+        const safeTarget = card.querySelector('.job-card-body, .job-info, .job-card-left') || card;
+        const clickTarget = (safeTarget.tagName === 'A' && safeTarget.target === '_blank') ? card : safeTarget;
+        dispatchHumanClick(clickTarget);
+
+        for (let i = 0; i < 16; i++) {
+          if (stopFlag) return { attempted: true, ok: false, stopped: true };
+          await waitOrStop(150);
+          const dc = findNativeDetailContainer();
+          if (dc && detailMatchesJob(dc, job) && findVisibleNativeChatBtn(/立即沟通|继续沟通/, dc)) {
+            btnScope = dc;
+            break;
+          }
+        }
+      }
+
+      if (!btnScope) return { attempted: false, fallbackToApi: true };
+
+      // 若原生按钮已是「继续沟通」，说明此前已沟通过，直接判定已投
+      if (findVisibleNativeChatBtn(/继续沟通/, btnScope) && !findVisibleNativeChatBtn(/立即沟通/, btnScope)) {
+        return { attempted: true, ok: true, alreadyContacted: true };
+      }
+
+      // 模拟真人打开右侧 JD 后自然阅读停顿再点击沟通
+      const readMs = settings.applyDelayMin >= 2000 ? humanDelayMs(1200, 2600) : 120;
+      await waitOrStop(readMs);
+      if (stopFlag) return { attempted: true, ok: false, stopped: true };
+
+      let startBtn = findVisibleNativeChatBtn(/立即沟通/, btnScope);
+      if (!startBtn) return { attempted: false, fallbackToApi: true };
+
+      dispatchHumanClick(startBtn);
+      let softRetried = false;
+
+      for (let i = 0; i < 20; i++) {
+        if (stopFlag) return { attempted: true, ok: false, stopped: true };
+        await waitOrStop(180);
+
+        const liveBlock = detectLivePageBlock();
+        if (liveBlock.blocked) {
+          const err = new SecurityError(liveBlock.reason);
+          err.unlockUntil = liveBlock.until;
+          throw err;
+        }
+
+        const qm = scanBossQuotaModal();
+        if (qm.kind === 'hard') {
+          return { attempted: true, ok: false, limitReached: true, msg: qm.text };
+        }
+        if (qm.kind === 'soft' && qm.clicked) {
+          await waitOrStop(650);
+          const qm2 = scanBossQuotaModal();
+          if (qm2.kind === 'hard') return { attempted: true, ok: false, limitReached: true, msg: qm2.text };
+          const gm2 = dismissGreetSuccessModal();
+          if (gm2.greeted || findVisibleNativeChatBtn(/继续沟通/, btnScope)) {
+            return { attempted: true, ok: true };
+          }
+          if (!softRetried) {
+            softRetried = true;
+            startBtn = findVisibleNativeChatBtn(/立即沟通/, btnScope);
+            if (startBtn) dispatchHumanClick(startBtn);
+          }
+          continue;
+        }
+
+        const gm = dismissGreetSuccessModal();
+        if (gm.greeted) {
+          return { attempted: true, ok: true };
+        }
+        if (findVisibleNativeChatBtn(/继续沟通/, btnScope)) {
+          dismissGreetSuccessModal();
+          return { attempted: true, ok: true };
+        }
+      }
+      return { attempted: true, ok: false, fallbackToApi: true };
+    } catch (e) {
+      if (e instanceof SecurityError) throw e;
+      return { attempted: false, fallbackToApi: true };
+    }
   }
 
   /**
@@ -924,49 +1151,69 @@
       if (scanBossQuotaModal().kind === 'hard') {
         return { ok: false, limitReached: true, msg: 'BOSS 页面提示今日沟通已达上限' };
       }
-      const url = `/wapi/zpgeek/friend/add.json?securityId=${encodeURIComponent(job.securityId)}&jobId=${encodeURIComponent(job.id)}&lid=${encodeURIComponent(job.lid || '')}`;
-      const sendAdd = () => bossRequest(url, 'POST', 'sessionId=', 'application/x-www-form-urlencoded; charset=UTF-8');
-      let json = await sendAdd();
-      await sleep(300);
-      let modalRes = scanBossQuotaModal();
 
-      if (json.code !== 0) {
-        const info = extractApplyDialogInfo(json);
-        const fullMsg = info.fullText || json.message || `错误码 ${json.code}`;
-        if (isHardQuotaLimit(fullMsg) || modalRes.kind === 'hard') {
-          addLog('warn', '上限', `BOSS 返回沟通上限：${fullMsg}`);
-          return { ok: false, limitReached: true, msg: fullMsg };
-        }
-        if (isSoftQuotaReminder(fullMsg, info)) {
-          addLog('warn', '余量提醒', `${job.name} 触发 BOSS 阶段提醒（${fullMsg}），尝试自动确认并继续`);
-          await sleep(350);
-          modalRes = scanBossQuotaModal();
-          if (modalRes.kind === 'hard') {
+      // 优先走原生点击链路（点卡片看详情 → 随机停顿 → 点原生「立即沟通」→ 自动「留在此页」）
+      let applyVia = 'native';
+      let modalRes = { kind: 'none', clicked: false, text: '' };
+      let json = null;
+
+      const nativeRes = await tryNativeApplyJob(job);
+      if (nativeRes.stopped) {
+        return { ok: false, stopped: true };
+      }
+      if (nativeRes.limitReached) {
+        addLog('warn', '上限', `BOSS 返回沟通上限：${nativeRes.msg || '已达今日沟通上限'}`);
+        return { ok: false, limitReached: true, msg: nativeRes.msg || '已达今日沟通上限' };
+      }
+      if (nativeRes.ok) {
+        json = { code: 0 };
+      } else {
+        // 原生卡片不可见或页面未提供可匹配的原生按钮时，无缝回退同源接口
+        applyVia = 'api';
+        const url = `/wapi/zpgeek/friend/add.json?securityId=${encodeURIComponent(job.securityId)}&jobId=${encodeURIComponent(job.id)}&lid=${encodeURIComponent(job.lid || '')}`;
+        const sendAdd = () => bossRequest(url, 'POST', 'sessionId=', 'application/x-www-form-urlencoded; charset=UTF-8');
+        json = await sendAdd();
+        await sleep(300);
+        modalRes = scanBossQuotaModal();
+
+        if (json.code !== 0) {
+          const info = extractApplyDialogInfo(json);
+          const fullMsg = info.fullText || json.message || `错误码 ${json.code}`;
+          if (isHardQuotaLimit(fullMsg) || modalRes.kind === 'hard') {
+            addLog('warn', '上限', `BOSS 返回沟通上限：${fullMsg}`);
             return { ok: false, limitReached: true, msg: fullMsg };
           }
-          await sleep(500);
-          json = await sendAdd();
-          await sleep(250);
-          modalRes = scanBossQuotaModal();
+          if (isSoftQuotaReminder(fullMsg, info)) {
+            addLog('warn', '余量提醒', `${job.name} 触发 BOSS 阶段提醒（${fullMsg}），尝试自动确认并继续`);
+            await sleep(350);
+            modalRes = scanBossQuotaModal();
+            if (modalRes.kind === 'hard') {
+              return { ok: false, limitReached: true, msg: fullMsg };
+            }
+            await sleep(500);
+            json = await sendAdd();
+            await sleep(250);
+            modalRes = scanBossQuotaModal();
 
-          // 若纯接口重试仍返回「开聊提醒」，触发 BOSS 原生「立即沟通」→ 自动点击「好」完成官方确认
-          if (json.code !== 0) {
-            const info2 = extractApplyDialogInfo(json);
-            const fullMsg2 = info2.fullText || json.message || '';
-            if (modalRes.kind !== 'hard' && !isHardQuotaLimit(fullMsg2) && isSoftQuotaReminder(fullMsg2, info2)) {
-              addLog('ai', '提示处理', '尝试通过 BOSS 原生「立即沟通」弹窗自动确认 120 次提醒…');
-              const ack = await acknowledgeViaNativeBossChat(job);
-              if (ack.hardLimit) {
-                addLog('warn', '上限', `BOSS 返回沟通上限：${ack.text || fullMsg2}`);
-                return { ok: false, limitReached: true, msg: ack.text || fullMsg2 };
-              }
-              if (ack.appliedByNative) {
-                json = { code: 0 };
-              } else if (ack.acknowledged) {
-                await sleep(450);
-                json = await sendAdd();
-                await sleep(250);
-                modalRes = scanBossQuotaModal();
+            // 若纯接口重试仍返回「开聊提醒」，触发 BOSS 原生「立即沟通」→ 自动点击「好」完成官方确认
+            if (json.code !== 0) {
+              const info2 = extractApplyDialogInfo(json);
+              const fullMsg2 = info2.fullText || json.message || '';
+              if (modalRes.kind !== 'hard' && !isHardQuotaLimit(fullMsg2) && isSoftQuotaReminder(fullMsg2, info2)) {
+                addLog('ai', '提示处理', '尝试通过 BOSS 原生「立即沟通」弹窗自动确认 120 次提醒…');
+                const ack = await acknowledgeViaNativeBossChat(job);
+                if (ack.hardLimit) {
+                  addLog('warn', '上限', `BOSS 返回沟通上限：${ack.text || fullMsg2}`);
+                  return { ok: false, limitReached: true, msg: ack.text || fullMsg2 };
+                }
+                if (ack.appliedByNative) {
+                  json = { code: 0 };
+                } else if (ack.acknowledged) {
+                  await sleep(450);
+                  json = await sendAdd();
+                  await sleep(250);
+                  modalRes = scanBossQuotaModal();
+                }
               }
             }
           }
@@ -993,7 +1240,7 @@
       appliedMap[job.id] = Date.now();
       dailyApply.count++;
       await saveAppliedState();
-      addLog('apply', '已投递', `${job.name} @ ${job.company}（${job.activeText || '在线'}）`);
+      addLog('apply', '已投递', `${job.name} @ ${job.company}（${job.activeText || '在线'} · ${applyVia === 'native' ? '原生点击' : '接口兜底'}）`);
 
       // 若启用自定义/AI 招呼语发送
       const gm = settings.greetingMode || 'default';
