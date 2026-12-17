@@ -1858,7 +1858,6 @@
           ui.$('.zd-kw')?.focus();
           return;
         }
-        await storageSet({ zdtd_autorun: Date.now() });
         location.href = buildSearchUrl(settings.keyword, settings.city);
       },
       onStartStop() {

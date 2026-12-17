@@ -120,7 +120,7 @@ function updateWordFields(mode, focusError = false) {
 function renderMode() {
   const isApply = $('workMode').value === 'apply';
   document.body.classList.toggle('is-apply', isApply);
-  $('goLabel').textContent = isApply ? '搜索并自动投递' : '搜索并筛选';
+  $('goLabel').textContent = '搜索';
   $('current').textContent = isApply ? '在当前页自动投递' : '在当前页筛选';
   $('tip').textContent = isApply
     ? '将自动向符合条件的职位打招呼'
@@ -263,7 +263,6 @@ $('go').onclick = async () => {
     $('keyword').focus();
     return;
   }
-  await chrome.storage.local.set({ zdtd_autorun: Date.now() });
   const url = `${SEARCH_BASE}?query=${encodeURIComponent(s.keyword)}&city=${s.city}`;
   const tab = await activeTab();
   if (tab && /^https:\/\/www\.zhipin\.com\//.test(tab.url || '')) {

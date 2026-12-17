@@ -239,7 +239,7 @@
               <select class="zd-city" title="选择城市" aria-label="工作城市" hidden>${cityOpts}</select>
               <input class="zd-kw" aria-label="目标职位" autocomplete="off" placeholder="输入职位名称，如前端开发" />
               <button type="button" class="zd-kw-clear" aria-label="清空职位名称" title="清空职位名称 (Esc)">${icon('close', 14)}</button>
-              <button type="button" class="zd-btn zd-search" title="搜索新职位并按当前模式运行 (Enter)">${icon('search', 16)}<span>搜索并筛选</span></button>
+              <button type="button" class="zd-btn zd-search" title="按关键词和城市搜索职位 (Enter)">${icon('search', 16)}<span>搜索</span></button>
             </div>
 
             <label class="zd-cmd-active">
@@ -1205,7 +1205,6 @@
     function updateModeUI(workMode) {
       const apply = workMode === 'apply';
       $('.zd-apply-warn').style.display = apply ? 'flex' : 'none';
-      $('.zd-search span').textContent = apply ? '搜索并投递' : '搜索并筛选';
       panel.classList.toggle('is-apply-mode', apply);
       callbacks.onModeVisualChange && callbacks.onModeVisualChange(workMode);
     }
@@ -1922,7 +1921,7 @@
                 <img class="zd-empty-img" src="${esc(emptySrc)}" alt="" />
                 <div class="zd-empty-info">
                   <div class="zd-empty-title">暂无符合条件的职位</div>
-                  <div class="zd-empty-desc">点击「开始筛选」检查当前页职位。也可以输入新的职位名称，重新搜索并筛选。</div>
+                  <div class="zd-empty-desc">点击「开始筛选」检查当前页职位。也可以输入新的职位名称，点击「搜索」切换岗位列表。</div>
                 </div>
               </div>`;
           const reset = box.querySelector('.zd-reset-view');

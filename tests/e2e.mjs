@@ -260,11 +260,13 @@ try {
   await page.click('#zdtd-panel .zd-safety-ok');
   await page.waitForFunction(() => !document.querySelector('#zdtd-panel .zd-safety-dialog')?.open, null, { timeout: 3000 });
 
-  // [3] 自动筛选：验证活跃度 + 外包库 + JD外包扫描 + JD排除词 + 已沟通 + 猎头
+  // 验证「搜索」按钮文案为纯搜索，且从 Popup 点击「搜索」跳转后不会自动触发筛选/投递
+  check((await page.textContent('#zdtd-panel .zd-search span')).trim() === '搜索', '工作台搜索按钮仅显示「搜索」');
+  await page.waitForTimeout(800);
+  check(hits.card.length === 0 && hits.detail.length === 0 && hits.apply.length === 0, '点击「搜索」跳转后不会自动发起筛选或投递请求');
+
+  // [3] 手动开始筛选：验证活跃度 + 外包库 + JD外包扫描 + JD排除词 + 已沟通 + 猎头
   console.log('\n[3] 完整筛选流水线（活跃度 + JD + 外包库 + 已沟通）');
-  await page.waitForFunction(() => /完成/.test(document.querySelector('#zdtd-panel .zd-status')?.textContent || ''), null, { timeout: 30000 });
-  await page.click('#zdtd-panel .zd-tab[data-tab="logs"]');
-  await page.click('#zdtd-panel .zd-clear-logs');
   await page.click('#zdtd-panel .zd-tab[data-tab="filters"]');
   await page.check('#zdtd-panel .zd-jd-outsource', { force: true });
   await page.dispatchEvent('#zdtd-panel .zd-jd-outsource', 'change');

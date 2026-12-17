@@ -114,7 +114,7 @@ test('切换到自动投递模式：按钮、提示与存储同步', async (t) =
     current: document.getElementById('current').textContent,
     tip: document.getElementById('tip').textContent
   }));
-  assert.equal(ui.go, '搜索并自动投递');
+  assert.equal(ui.go, '搜索');
   assert.equal(ui.current, '在当前页自动投递');
   assert.equal(ui.tip, '将自动向符合条件的职位打招呼');
 });
